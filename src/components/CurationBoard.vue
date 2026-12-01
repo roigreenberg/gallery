@@ -290,14 +290,16 @@ const effectiveCurationItems = computed(() => {
 });
 
 // Filtered items: Candidate pool (maybe, pool) is SHARED between exhibition and photo wall!
-// Only confirmed 'sure' items are filtered by activeArea (exhibition vs wall).
+// Confirmed 'sure' items are filtered by activeArea, PLUS any backup ('potential') items from the other area.
 const filteredItems = computed(() => {
   const q = searchQuery.value.trim().toLowerCase();
   return effectiveCurationItems.value.filter(item => {
-    // If confirmed in sure, check if it matches current activeArea
     if (item.status === 'sure' && activeArea.value !== 'all') {
       const itemArea = item.area || 'exhibition';
-      if (itemArea !== activeArea.value) return false;
+      const isBackupForCurrent =
+        (activeArea.value === 'wall' && itemArea === 'exhibition' && Boolean(item.wall_backup)) ||
+        (activeArea.value === 'exhibition' && itemArea === 'wall' && Boolean(item.exhibition_backup));
+      if (itemArea !== activeArea.value && !isBackupForCurrent) return false;
     }
     // Search query match
     if (q) {
@@ -308,6 +310,76 @@ const filteredItems = computed(() => {
     return true;
   });
 });
+
+// Check whether a 'sure' item/group is currently displayed as a backup/potential from the other area
+const isBackupInCurrentView = (item) => {
+  if (!item || item.status !== 'sure' || activeArea.value === 'all') return false;
+  const itemArea = item.area || 'exhibition';
+  return (
+    (activeArea.value === 'wall' && itemArea === 'exhibition' && Boolean(item.wall_backup)) ||
+    (activeArea.value === 'exhibition' && itemArea === 'wall' && Boolean(item.exhibition_backup))
+  );
+};
+
+// Cross-area 'sure' awareness: species & items already confirmed in exhibition vs wall
+const showCrossAreaSummary = ref(false);
+
+const sureBreakdown = computed(() => {
+  const exhItems = [];
+  const wallItems = [];
+  const exhSpecies = new Set();
+  const wallSpecies = new Set();
+
+  const addSpecies = (set, photoData) => {
+    const he = (photoData?.species_he || '').trim().toLowerCase();
+    const en = (photoData?.species_en || '').trim().toLowerCase();
+    if (he && he !== 'כללי' && he !== 'ללא') set.add(he);
+    if (en && en !== 'general') set.add(en);
+  };
+
+  for (const item of effectiveCurationItems.value) {
+    if (item.status !== 'sure') continue;
+    const area = item.area || 'exhibition';
+    if (area === 'exhibition') {
+      exhItems.push(item);
+      addSpecies(exhSpecies, item.photo_data);
+    } else if (area === 'wall') {
+      wallItems.push(item);
+      addSpecies(wallSpecies, item.photo_data);
+    }
+  }
+
+  for (const g of subGroups.value) {
+    if (g.status !== 'sure') continue;
+    const area = g.area || 'exhibition';
+    const winner = g.winner_id ? effectiveCurationItems.value.find(i => i.id === g.winner_id || i.photo_id === g.winner_id) : null;
+    const photos = winner ? [winner] : effectiveCurationItems.value.filter(i => i.group_id === g.id);
+    for (const p of photos) {
+      if (area === 'exhibition') addSpecies(exhSpecies, p.photo_data);
+      else if (area === 'wall') addSpecies(wallSpecies, p.photo_data);
+    }
+  }
+
+  return { exhItems, wallItems, exhSpecies, wallSpecies };
+});
+
+const getOtherAreaSpeciesMatch = (item) => {
+  if (!item || activeArea.value === 'all') return null;
+  const he = (item.photo_data?.species_he || '').trim().toLowerCase();
+  const en = (item.photo_data?.species_en || '').trim().toLowerCase();
+  if (!he && !en) return null;
+
+  if (activeArea.value === 'wall') {
+    if ((he && sureBreakdown.value.exhSpecies.has(he)) || (en && sureBreakdown.value.exhSpecies.has(en))) {
+      return { area: 'exhibition', label: '🖼️ מין זה כבר בבטוחות לתערוכה' };
+    }
+  } else if (activeArea.value === 'exhibition') {
+    if ((he && sureBreakdown.value.wallSpecies.has(he)) || (en && sureBreakdown.value.wallSpecies.has(en))) {
+      return { area: 'wall', label: '🧱 מין זה כבר בבטוחות לקיר' };
+    }
+  }
+  return null;
+};
 
 // Helper: get all photos assigned to a sub-group
 const getGroupPhotos = (groupId) => {
@@ -320,12 +392,15 @@ const getGroupWinnerPhoto = (group) => {
   return effectiveCurationItems.value.find(i => (i.photo_id === group.winner_id || i.id === group.winner_id)) || null;
 };
 
-// Sub-groups: Candidate pool is SHARED; only confirmed 'sure' groups are filtered by activeArea
+// Sub-groups: Candidate pool is SHARED; confirmed 'sure' groups are filtered by activeArea (plus backup groups)
 const activeSubGroups = computed(() => {
   return subGroups.value.filter(g => {
     if (g.status === 'sure' && activeArea.value !== 'all') {
       const groupArea = g.area || 'exhibition';
-      if (groupArea !== activeArea.value) return false;
+      const isBackupForCurrent =
+        (activeArea.value === 'wall' && groupArea === 'exhibition' && Boolean(g.wall_backup)) ||
+        (activeArea.value === 'exhibition' && groupArea === 'wall' && Boolean(g.exhibition_backup));
+      if (groupArea !== activeArea.value && !isBackupForCurrent) return false;
     }
     return true;
   });
@@ -346,9 +421,11 @@ const groupMatchesSearch = (group) => {
   });
 };
 
-// Sub-groups categorized by column status
+// Sub-groups categorized by column status (primary items first, backups after)
 const sureGroups = computed(() => {
-  return activeSubGroups.value.filter(g => g.status === 'sure' && groupMatchesSearch(g));
+  return activeSubGroups.value
+    .filter(g => g.status === 'sure' && groupMatchesSearch(g))
+    .sort((a, b) => Number(isBackupInCurrentView(a)) - Number(isBackupInCurrentView(b)));
 });
 const maybeGroups = computed(() => {
   return activeSubGroups.value.filter(g => (!g.status || g.status === 'maybe') && groupMatchesSearch(g));
@@ -362,7 +439,9 @@ const rejectedGroups = computed(() => {
 
 // Standalone photos per column (excluding photos that belong to an active sub-group)
 const surePhotos = computed(() => {
-  return filteredItems.value.filter(i => i.status === 'sure' && (!i.group_id || !activeGroupIds.value.has(i.group_id)));
+  return filteredItems.value
+    .filter(i => i.status === 'sure' && (!i.group_id || !activeGroupIds.value.has(i.group_id)))
+    .sort((a, b) => Number(isBackupInCurrentView(a)) - Number(isBackupInCurrentView(b)));
 });
 const maybePhotos = computed(() => {
   return filteredItems.value.filter(i => i.status === 'maybe' && (!i.group_id || !activeGroupIds.value.has(i.group_id)));
@@ -594,6 +673,41 @@ const handleToggleGroupArea = async (groupId, currentArea) => {
   if (!isOwner.value) return;
   const nextArea = currentArea === 'wall' ? 'exhibition' : 'wall';
   await handleMoveGroupStatus(groupId, 'sure', nextArea);
+};
+
+// Toggle backup/potential flag for a 'sure' photo in the opposite area
+const handleToggleBackup = async (item) => {
+  if (!isOwner.value || !item) return;
+  const photoId = item.photo_id || item.id;
+  const itemArea = item.area || 'exhibition';
+  try {
+    if (itemArea === 'exhibition') {
+      await updateCurationStatus(photoId, { wall_backup: !item.wall_backup }, item.photo_data);
+    } else {
+      await updateCurationStatus(photoId, { exhibition_backup: !item.exhibition_backup }, item.photo_data);
+    }
+  } catch (err) {
+    console.error('Toggle backup error:', err);
+  }
+};
+
+// Toggle backup/potential flag for a 'sure' sub-group in the opposite area
+const handleToggleGroupBackup = async (group) => {
+  if (!isOwner.value || !group) return;
+  const groupArea = group.area || 'exhibition';
+  try {
+    if (groupArea === 'exhibition') {
+      const next = !group.wall_backup;
+      await updateSubGroup(group.id, { wall_backup: next });
+      group.wall_backup = next;
+    } else {
+      const next = !group.exhibition_backup;
+      await updateSubGroup(group.id, { exhibition_backup: next });
+      group.exhibition_backup = next;
+    }
+  } catch (err) {
+    console.error('Toggle group backup error:', err);
+  }
 };
 
 // Pick sub-group winner
@@ -1076,6 +1190,51 @@ const handleExecuteImport = async () => {
         </div>
       </div>
 
+      <!-- Cross-Area Sure Summary Bar (Helps avoid duplicates between Exhibition & Wall) -->
+      <div
+        v-if="activeTab === 'board' && activeArea !== 'all'"
+        class="bg-slate-900/70 border border-slate-800 rounded-2xl px-4 py-2.5 flex flex-col gap-2.5"
+      >
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-bold" :class="activeArea === 'wall' ? 'text-indigo-300' : 'text-emerald-300'">
+              {{ activeArea === 'wall'
+                ? `🖼️ כבר בבטוחות לתערוכה הראשית (${sureBreakdown.exhItems.length} תמונות)`
+                : `🧱 כבר בבטוחות לקיר התמונות (${sureBreakdown.wallItems.length} תמונות)` }}
+            </span>
+            <span class="text-slate-400 text-[11px]">
+              • מינים שכבר נבחרו לאיזור השני מסומנים אוטומטית על כרטיסי המועמדות כדי למנוע כפילויות
+            </span>
+          </div>
+          <button
+            v-if="(activeArea === 'wall' ? sureBreakdown.exhItems.length : sureBreakdown.wallItems.length) > 0"
+            type="button"
+            @click="showCrossAreaSummary = !showCrossAreaSummary"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer transition shrink-0"
+          >
+            {{ showCrossAreaSummary ? 'הסתר רשימה ▲' : 'הצג תמונות מהאיזור השני ▼' }}
+          </button>
+        </div>
+
+        <div
+          v-if="showCrossAreaSummary"
+          class="flex flex-wrap gap-2 pt-2 border-t border-slate-800/80 max-h-40 overflow-y-auto"
+        >
+          <button
+            v-for="sItem in (activeArea === 'wall' ? sureBreakdown.exhItems : sureBreakdown.wallItems)"
+            :key="'cross-' + sItem.id"
+            type="button"
+            @click="previewPhoto = sItem.photo_data"
+            class="flex items-center gap-2 px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-600 text-[11px] text-slate-200 cursor-pointer transition"
+            :title="sItem.photo_data?.title"
+          >
+            <img :src="sItem.photo_data?.thumbnail || sItem.photo_data?.display" class="w-6 h-6 rounded object-cover shrink-0" />
+            <span class="font-semibold max-w-[140px] truncate">{{ sItem.photo_data?.species_he || sItem.photo_data?.title }}</span>
+            <span v-if="(activeArea === 'wall' && sItem.wall_backup) || (activeArea === 'exhibition' && sItem.exhibition_backup)" class="text-[10px] text-amber-300" title="מסומן גם כגיבוי לכאן">⏳</span>
+          </button>
+        </div>
+      </div>
+
       <!-- ======================================================== -->
       <!-- TAB 1: KANBAN BOARD VIEW                                 -->
       <!-- ======================================================== -->
@@ -1119,6 +1278,8 @@ const handleExecuteImport = async () => {
               @drag-start="handleDragGroupStart"
               @vote="handleVote"
               @toggle-area="({ groupId, currentArea }) => handleToggleGroupArea(groupId, currentArea)"
+              :isBackup="isBackupInCurrentView(group)"
+              @toggle-backup="handleToggleGroupBackup(group)"
             />
 
             <!-- Standalone Photos in Sure -->
@@ -1128,8 +1289,29 @@ const handleExecuteImport = async () => {
               :draggable="isOwner"
               @dragstart="handleDragPhotoStart($event, item.id)"
               class="group bg-slate-950 border rounded-xl p-3 space-y-2.5 transition shadow-lg relative"
-              :class="isPhotoSelected(item.id) ? 'ring-2 ring-purple-500 border-purple-500 shadow-purple-900/40' : 'border-slate-800 hover:border-amber-500/50'"
+              :class="[
+                isPhotoSelected(item.id) ? 'ring-2 ring-purple-500 border-purple-500 shadow-purple-900/40' : (isBackupInCurrentView(item) ? 'border-dashed border-amber-500/50 hover:border-amber-400' : 'border-slate-800 hover:border-amber-500/50'),
+                isBackupInCurrentView(item) ? 'opacity-55 hover:opacity-95' : ''
+              ]"
             >
+              <!-- Backup / Potential Banner -->
+              <div
+                v-if="isBackupInCurrentView(item)"
+                class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 text-[10px] text-amber-200 font-semibold"
+              >
+                <span class="truncate">
+                  ⏳ {{ activeArea === 'wall' ? 'פוטנציאל לקיר (בטוח בתערוכה — רק אם ירד ממנה)' : 'פוטנציאל לתערוכה (בטוח בקיר — רק אם ירד ממנו)' }}
+                </span>
+                <button
+                  v-if="isOwner"
+                  type="button"
+                  @click.stop="handleToggleBackup(item)"
+                  class="text-rose-300 hover:text-white shrink-0 cursor-pointer font-bold"
+                  title="הסר מרשימת הפוטנציאל (יישאר בבטוחות של האיזור הראשי)"
+                >
+                  ✕
+                </button>
+              </div>
               <!-- Image Preview -->
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
@@ -1174,16 +1356,30 @@ const handleExecuteImport = async () => {
                 <div class="flex items-center justify-between gap-1">
                   <h4 class="text-xs font-bold text-slate-100 truncate">{{ item.photo_data?.title }}</h4>
                   <!-- Area Badge / Switcher -->
-                  <button
-                    v-if="isOwner"
-                    type="button"
-                    @click="handleToggleItemArea(item.id, item.area || 'exhibition')"
-                    class="px-1.5 py-0.2 rounded text-[9px] font-bold shrink-0 transition"
-                    :class="(item.area || 'exhibition') === 'wall' ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-950/80 text-indigo-300 border border-indigo-500/30'"
-                    :title="'לחץ להעברה אל ' + ((item.area || 'exhibition') === 'wall' ? 'תערוכה ראשית' : 'קיר תמונות')"
-                  >
-                    {{ (item.area || 'exhibition') === 'wall' ? '🧱 קיר' : '🖼️ תערוכה' }} ⇄
-                  </button>
+                  <div v-if="isOwner" class="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      @click="handleToggleBackup(item)"
+                      class="px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer border"
+                      :class="((item.area || 'exhibition') === 'exhibition' ? item.wall_backup : item.exhibition_backup)
+                        ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+                        : 'bg-slate-900 text-slate-400 hover:text-amber-200 border-slate-700'"
+                      :title="(item.area || 'exhibition') === 'exhibition' ? 'סמן כפוטנציאל לקיר תמונות (גיבוי בשקיפות בקיר)' : 'סמן כפוטנציאל לתערוכה (גיבוי בשקיפות בתערוכה)'"
+                    >
+                      {{ (item.area || 'exhibition') === 'exhibition'
+                        ? (item.wall_backup ? '✓ פוטנציאל לקיר' : '+ פוטנציאל לקיר')
+                        : (item.exhibition_backup ? '✓ פוטנציאל לתערוכה' : '+ פוטנציאל לתערוכה') }}
+                    </button>
+                    <button
+                      type="button"
+                      @click="handleToggleItemArea(item.id, item.area || 'exhibition')"
+                      class="px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer"
+                      :class="(item.area || 'exhibition') === 'wall' ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-950/80 text-indigo-300 border border-indigo-500/30'"
+                      :title="'לחץ להעברה אל ' + ((item.area || 'exhibition') === 'wall' ? 'תערוכה ראשית' : 'קיר תמונות')"
+                    >
+                      {{ (item.area || 'exhibition') === 'wall' ? '🧱 קיר' : '🖼️ תערוכה' }} ⇄
+                    </button>
+                  </div>
                 </div>
                 <p class="text-[10px] text-slate-400 truncate">
                   {{ item.photo_data?.exif?.camera_model }} • {{ item.photo_data?.exif?.lens_model }}
@@ -1353,6 +1549,15 @@ const handleExecuteImport = async () => {
               class="group bg-slate-950 border rounded-xl p-3 space-y-2.5 transition shadow-lg relative"
               :class="isPhotoSelected(item.id) ? 'ring-2 ring-purple-500 border-purple-500 shadow-purple-900/40' : 'border-slate-800 hover:border-sky-500/50'"
             >
+              <!-- Cross-area species indicator -->
+              <div
+                v-if="getOtherAreaSpeciesMatch(item)"
+                class="px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center justify-between border"
+                :class="getOtherAreaSpeciesMatch(item).area === 'exhibition' ? 'bg-indigo-950/70 text-indigo-200 border-indigo-500/40' : 'bg-emerald-950/70 text-emerald-200 border-emerald-500/40'"
+              >
+                <span class="truncate">{{ getOtherAreaSpeciesMatch(item).label }}</span>
+              </div>
+
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
                 @click="previewPhoto = item.photo_data"
@@ -1518,6 +1723,14 @@ const handleExecuteImport = async () => {
               class="group bg-slate-950 border rounded-xl p-3 space-y-2.5 transition shadow-lg relative"
               :class="isPhotoSelected(item.id) ? 'ring-2 ring-purple-500 border-purple-500 shadow-purple-900/40' : 'border-slate-800 hover:border-slate-600'"
             >
+              <!-- Cross-area species indicator -->
+              <div
+                v-if="getOtherAreaSpeciesMatch(item)"
+                class="px-2 py-0.5 rounded-lg text-[10px] font-bold flex items-center justify-between border"
+                :class="getOtherAreaSpeciesMatch(item).area === 'exhibition' ? 'bg-indigo-950/70 text-indigo-200 border-indigo-500/40' : 'bg-emerald-950/70 text-emerald-200 border-emerald-500/40'"
+              >
+                <span class="truncate">{{ getOtherAreaSpeciesMatch(item).label }}</span>
+              </div>
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
                 @click="previewPhoto = item.photo_data"

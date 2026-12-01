@@ -25,6 +25,10 @@ const props = defineProps({
   currentUser: {
     type: Object,
     default: null
+  },
+  isBackup: {
+    type: Boolean,
+    default: false
   }
 });
 
@@ -37,7 +41,8 @@ const emit = defineEmits([
   'move-status',
   'drag-start',
   'vote',
-  'toggle-area'
+  'toggle-area',
+  'toggle-backup'
 ]);
 
 const calculateScore = (votes = {}) => {
@@ -61,10 +66,30 @@ const handleDrag = (e) => {
 
 <template>
   <div
-    class="group/card bg-gradient-to-b from-purple-950/30 via-slate-950 to-slate-950 border border-purple-500/40 hover:border-purple-400/90 rounded-xl p-3 space-y-2.5 transition shadow-lg relative"
+    class="group/card bg-gradient-to-b from-purple-950/30 via-slate-950 to-slate-950 border rounded-xl p-3 space-y-2.5 transition shadow-lg relative"
+    :class="isBackup ? 'border-dashed border-amber-500/50 hover:border-amber-400 opacity-55 hover:opacity-95' : 'border-purple-500/40 hover:border-purple-400/90'"
     :draggable="isOwner"
     @dragstart="handleDrag"
   >
+    <!-- Backup / Potential Banner -->
+    <div
+      v-if="isBackup"
+      class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 text-[10px] text-amber-200 font-semibold"
+    >
+      <span class="truncate">
+        ⏳ {{ (group.area || 'exhibition') === 'exhibition' ? 'פוטנציאל לקיר (בטוח בתערוכה — רק אם ירד ממנה)' : 'פוטנציאל לתערוכה (בטוח בקיר — רק אם ירד ממנו)' }}
+      </span>
+      <button
+        v-if="isOwner"
+        type="button"
+        @click.stop="emit('toggle-backup')"
+        class="text-rose-300 hover:text-white shrink-0 cursor-pointer font-bold"
+        title="הסר מרשימת הפוטנציאל"
+      >
+        ✕
+      </button>
+    </div>
+
     <!-- Card Header: Title & Group Badge -->
     <div class="flex items-center justify-between gap-1.5 pb-1 border-b border-purple-500/20">
       <div class="flex items-center gap-1.5 min-w-0">
@@ -74,6 +99,20 @@ const handleDrag = (e) => {
         </h4>
       </div>
       <div class="flex items-center gap-1 shrink-0">
+        <!-- Backup toggle if confirmed in Sure -->
+        <button
+          v-if="column === 'sure' && isOwner"
+          type="button"
+          @click.stop="emit('toggle-backup')"
+          class="px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer border"
+          :class="((group.area || 'exhibition') === 'exhibition' ? group.wall_backup : group.exhibition_backup)
+            ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+            : 'bg-slate-900 text-slate-400 hover:text-amber-200 border-slate-700'"
+        >
+          {{ (group.area || 'exhibition') === 'exhibition'
+            ? (group.wall_backup ? '✓ פוטנציאל לקיר' : '+ פוטנציאל לקיר')
+            : (group.exhibition_backup ? '✓ פוטנציאל לתערוכה' : '+ פוטנציאל לתערוכה') }}
+        </button>
         <!-- Area Badge if confirmed in Sure -->
         <span
           v-if="column === 'sure'"

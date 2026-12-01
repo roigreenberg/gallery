@@ -94,7 +94,7 @@ export const batchAddPhotosToCuration = async (photos, area = 'pool', status = '
 /**
  * Update curation item status or area
  */
-export const updateCurationStatus = async (photoId, { area, status, groupId = null, groupName = null, is_manual_move }, photoData = null) => {
+export const updateCurationStatus = async (photoId, { area, status, groupId = null, groupName = null, is_manual_move, wall_backup, exhibition_backup }, photoData = null) => {
   if (!db) throw new Error('Database not connected');
   const cleanId = String(photoId).replace(/[^a-zA-Z0-9_-]/g, '_');
   const docRef = doc(db, 'curation_items', cleanId);
@@ -107,6 +107,8 @@ export const updateCurationStatus = async (photoId, { area, status, groupId = nu
   if (groupId !== undefined) updates.group_id = groupId;
   if (groupName !== undefined) updates.group_name = groupName;
   if (is_manual_move !== undefined) updates.is_manual_move = is_manual_move;
+  if (wall_backup !== undefined) updates.wall_backup = wall_backup;
+  if (exhibition_backup !== undefined) updates.exhibition_backup = exhibition_backup;
 
   if (photoData) {
     const snap = await getDoc(docRef);
