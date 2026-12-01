@@ -20,7 +20,7 @@ import {
 } from 'lucide-vue-next';
 import PhotoInteractions from './PhotoInteractions.vue';
 import { subscribeToAuth, isUserOwner } from '../utils/firebase.js';
-import { replacePhotoImage, deletePhotoPermanently, switchPhotoVersion, updatePhotoMetadata, generatePhotoMetadataWithGemini } from '../utils/uploaderService.js';
+import { R2_CONFIG, replacePhotoImage, deletePhotoPermanently, switchPhotoVersion, updatePhotoMetadata, generatePhotoMetadataWithGemini } from '../utils/uploaderService.js';
 import { getGeminiApiKey } from '../utils/geminiCurator.js';
 
 const props = defineProps({
@@ -540,11 +540,25 @@ const handleRunAiMeta = async () => {
   replaceError.value = '';
   try {
     const imgUrl = props.photo.display || props.photo.thumbnail;
-    const imgRes = await fetch(imgUrl);
-    if (!imgRes.ok) throw new Error('לא ניתן לטעון את התמונה לניתוח AI');
-    const blob = await imgRes.blob();
+    let blob = null;
+    try {
+      const imgRes = await fetch(imgUrl);
+      if (imgRes.ok) blob = await imgRes.blob();
+    } catch (corsErr) {
+      // Fallback via Cloudflare Worker if R2 bucket doesn't have CORS GET enabled yet
+      try {
+        const idToken = await currentUser.value.getIdToken();
+        const proxyRes = await fetch(`${R2_CONFIG.workerUrl}/fetch-image?url=${encodeURIComponent(imgUrl)}`, {
+          headers: { 'Authorization': `Bearer ${idToken}` }
+        });
+        if (proxyRes.ok) blob = await proxyRes.blob();
+      } catch (e) {}
+    }
 
-    // Ensure WebP/JPEG blob under reasonable size via canvas if needed
+    if (!blob) {
+      throw new Error('חסימת CORS בגישה לתמונה ב-R2. יש להפעיל CORS Policy (GET) בדלי R2 ב-Cloudflare.');
+    }
+
     const key = await getGeminiApiKey(currentUser.value);
     const aiData = await generatePhotoMetadataWithGemini(blob, props.photo.exif || {}, key);
 
