@@ -215,9 +215,74 @@ export const uploadBlobToR2 = async (blob, objectKey) => {
 };
 
 /**
- * Analyze image and generate bilingual metadata using Gemini AI via secure Worker proxy
+ * Direct Gemini API fallback for owner when Worker AI is unconfigured or fails
  */
-export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData, _optionalKey = '') => {
+const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey) => {
+  const prompt = `אתה בוט מומחה לצילום טבע, זואולוגיה ובוטניקה בישראל עבור גלריית הצילום של רועי גרינברג.
+נתח את התצלום המצורף והחזר אך ורק אובייקט JSON תקין (ללא markdown וללא הערות) במבנה הבא:
+
+{
+  "title": "כותרת קולעת בעברית",
+  "title_en": "Fitting Title in English",
+  "species_hebrew": "שם המין בעברית (מדויק)",
+  "species_latin": "Scientific Latin Name",
+  "species_en": "Official English Name",
+  "category": "wildlife",
+  "description": "תיאור טבעי ומקצועי של הפריים, ההתנהגות והאור (2-3 משפטים בעברית)",
+  "description_en": "Professional and evocative description of the scene in English (2-3 sentences)",
+  "humorous_description": "משפט משעשע, שנון והומוריסטי בגוף ראשון או מנקודת מבט הומוריסטית של בעל החיים",
+  "humorous_description_en": "Witty, humorous English caption capturing the exact same comedic spirit",
+  "tags": ["תגית1", "תגית2", "תגית3"],
+  "tags_en": ["tag1", "tag2", "tag3"]
+}
+
+נתוני צילום נוספים לחילוץ הקשר:
+מצלמה: ${exifData?.camera || ''}, עדשה: ${exifData?.lens || ''}, תאריך: ${exifData?.date || ''}.`;
+
+  const payload = {
+    contents: [{
+      parts: [
+        { text: prompt },
+        {
+          inlineData: {
+            mimeType: 'image/webp',
+            data: base64Data
+          }
+        }
+      ]
+    }],
+    generationConfig: {
+      responseMimeType: 'application/json'
+    }
+  };
+
+  const models = ['gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+  let lastErr = '';
+
+  for (const model of models) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (res.ok) {
+      const result = await res.json();
+      const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+      const match = rawText.trim().match(/\{[\s\S]*\}/);
+      return JSON.parse(match ? match[0] : rawText.trim());
+    }
+    lastErr = `${model} (${res.status}): ${await res.text()}`;
+  }
+
+  throw new Error(`Direct Gemini API error: ${lastErr}`);
+};
+
+/**
+ * Analyze image and generate bilingual metadata using Gemini AI via secure Worker proxy
+ * (with automatic fallback to owner's Firestore Gemini key if Worker fails)
+ */
+export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData, optionalKey = '') => {
   if (!auth?.currentUser) {
     throw new Error('יש להתחבר עם חשבון מנהל (Google) על מנת להשתמש ב-AI');
   }
@@ -239,31 +304,47 @@ export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData
     lens: exifData?.lens
   });
 
-  const response = await fetch(`${R2_CONFIG.workerUrl}/analyze`, {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${idToken}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      base64Data,
-      exifData
-    })
-  });
+  let parsed = null;
+  let workerError = '';
 
-  if (!response.ok) {
-    let errText = `Status ${response.status}`;
-    try {
-      const errJson = await response.json();
-      if (errJson.error) errText = errJson.error;
-    } catch (e) {
-      errText = await response.text();
+  try {
+    const response = await fetch(`${R2_CONFIG.workerUrl}/analyze`, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${idToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        base64Data,
+        exifData
+      })
+    });
+
+    if (response.ok) {
+      parsed = await response.json();
+    } else {
+      let errText = `Status ${response.status}`;
+      try {
+        const errJson = await response.json();
+        if (errJson.error) errText = errJson.error;
+      } catch (e) {
+        errText = await response.text();
+      }
+      workerError = errText;
     }
-    await logEvent(LOG_LEVELS.ERROR, 'ai', `Worker AI analysis returned error`, { error: errText });
-    throw new Error(`AI error: ${errText}`);
+  } catch (netErr) {
+    workerError = netErr.message;
   }
 
-  const parsed = await response.json();
+  if (!parsed) {
+    if (optionalKey && optionalKey.trim().length > 10) {
+      await logEvent(LOG_LEVELS.WARN, 'ai', `Worker AI failed (${workerError}), falling back to owner Gemini key...`, { error: workerError });
+      parsed = await callGeminiDirectlyForPhoto(base64Data, exifData, optionalKey.trim());
+    } else {
+      await logEvent(LOG_LEVELS.ERROR, 'ai', `Worker AI analysis returned error: ${workerError}`, { error: workerError });
+      throw new Error(`AI error: ${workerError}`);
+    }
+  }
 
   // Cross-reference species with species_registry.json if possible
   if (parsed.species_latin) {

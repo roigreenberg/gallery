@@ -218,10 +218,10 @@ const processQueue = async () => {
         const cleanName = item.name.replace(/\.[^/.]+$/, '').replace(/[-_]/g, ' ');
         item.titleHe = cleanName;
 
-        // 4. Run Gemini AI via Worker proxy for new photo
+        // 4. Run Gemini AI via Worker proxy for new photo (with fallback to owner key)
         item.statusText = 'מנתח באמצעות Gemini AI...';
         try {
-          const aiData = await generatePhotoMetadataWithGemini(displayWebP.blob, exifData);
+          const aiData = await generatePhotoMetadataWithGemini(displayWebP.blob, exifData, key);
           item.titleHe = aiData.title || item.titleHe;
           item.titleEn = aiData.title_en || '';
           item.speciesHe = aiData.species_hebrew || '';
@@ -270,7 +270,8 @@ const triggerAiAnalysisForItem = async (item) => {
       item.thumbBlob = (await resizeImageToWebP(item.file, 600, 0.82)).blob;
     }
 
-    const aiData = await generatePhotoMetadataWithGemini(blob, item.exif);
+    const key = geminiApiKey.value.trim() || (await getGeminiApiKey(props.currentUser));
+    const aiData = await generatePhotoMetadataWithGemini(blob, item.exif, key);
     item.titleHe = aiData.title || item.titleHe;
     item.titleEn = aiData.title_en || item.titleEn;
     item.speciesHe = aiData.species_hebrew || item.speciesHe;
@@ -464,7 +465,8 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
 </script>
 
 <template>
-  <div class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md" dir="rtl">
+  <Teleport to="body">
+    <div class="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md" dir="rtl">
     <div class="bg-slate-900 border border-slate-700 rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden shadow-2xl">
       
       <!-- Modal Header -->
@@ -798,7 +800,7 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
             >
               <span class="text-[10px] text-slate-500 shrink-0">[{{ log.client_time }}]</span>
               <span class="shrink-0 uppercase text-[9px] px-1 rounded font-bold" :class="log.level === 'error' ? 'bg-rose-950 border border-rose-800' : (log.level === 'success' ? 'bg-emerald-950 border border-emerald-800' : 'bg-slate-800')">{{ log.category }}</span>
-              <span class="truncate flex-1">{{ log.message }}</span>
+              <span class="flex-1 break-words">{{ log.message }}<span v-if="log.details?.error" class="text-rose-300/80 block text-[10px]">{{ log.details.error }}</span></span>
             </div>
             <div v-if="liveLogs.length === 0" class="text-slate-500 italic">אין עדיין לוגים במערכת</div>
           </div>
@@ -835,5 +837,6 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
       </footer>
 
     </div>
-  </div>
+    </div>
+  </Teleport>
 </template>
