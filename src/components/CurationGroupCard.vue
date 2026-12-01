@@ -135,12 +135,12 @@ const handleDrag = (e) => {
     <!-- ======================================================== -->
     <template v-if="winner">
       <div
-        class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer group/media"
+        class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer group/media"
         @click="emit('preview', winner.photo_data)"
       >
         <img
           :src="winner.photo_data?.thumbnail || winner.photo_data?.display"
-          class="w-full h-full object-cover group-hover/media:scale-105 transition duration-300"
+          class="w-full h-full object-contain group-hover/media:scale-105 transition duration-300"
         />
 
         <!-- Top Right: Species Badge -->

@@ -1314,10 +1314,10 @@ const handleExecuteImport = async () => {
               </div>
               <!-- Image Preview -->
               <div
-                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
+                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
                 @click="previewPhoto = item.photo_data"
               >
-                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
                 <!-- Multi-select checkbox button -->
                 <button
@@ -1559,10 +1559,10 @@ const handleExecuteImport = async () => {
               </div>
 
               <div
-                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
+                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
                 @click="previewPhoto = item.photo_data"
               >
-                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
                 <!-- Multi-select checkbox button -->
                 <button
@@ -1732,10 +1732,10 @@ const handleExecuteImport = async () => {
                 <span class="truncate">{{ getOtherAreaSpeciesMatch(item).label }}</span>
               </div>
               <div
-                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
+                class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
                 @click="previewPhoto = item.photo_data"
               >
-                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
                 <!-- Multi-select checkbox button -->
                 <button
@@ -2007,10 +2007,10 @@ const handleExecuteImport = async () => {
                 </div>
 
                 <div
-                  class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-900 cursor-pointer"
+                  class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
                   @click="previewPhoto = photo.photo_data"
                 >
-                  <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-cover hover:scale-105 transition" />
+                  <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-contain hover:scale-105 transition" />
                 </div>
 
                 <div>
@@ -2068,7 +2068,7 @@ const handleExecuteImport = async () => {
             class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 space-y-2 hover:border-slate-700 transition"
           >
             <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer" @click="previewPhoto = item.photo_data">
-              <img :src="item.photo_data?.thumbnail" class="w-full h-full object-cover hover:scale-105 transition" />
+              <img :src="item.photo_data?.thumbnail" class="w-full h-full object-contain hover:scale-105 transition" />
             </div>
 
             <h4 class="text-xs font-bold text-slate-100 truncate">{{ item.photo_data?.title }}</h4>
@@ -2134,10 +2134,10 @@ const handleExecuteImport = async () => {
             v-for="photo in importAvailablePhotos"
             :key="photo.id"
             @click="toggleImportItem(photo)"
-            class="group relative aspect-[3/2] rounded-xl overflow-hidden cursor-pointer border-2 transition"
+            class="group relative aspect-[3/2] rounded-xl overflow-hidden cursor-pointer border-2 transition bg-slate-950"
             :class="importSelected.has(photo.id) ? 'border-sky-400 ring-2 ring-sky-400/40 scale-95' : 'border-slate-800 hover:border-slate-600'"
           >
-            <img :src="photo.thumbnail || photo.display_url || photo.paths?.thumbnail" class="w-full h-full object-cover" />
+            <img :src="photo.thumbnail || photo.display_url || photo.paths?.thumbnail" class="w-full h-full object-contain" />
             <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent flex flex-col justify-end p-2 text-right">
               <span class="text-[11px] font-bold text-white truncate">{{ photo.title || photo.ai?.title }}</span>
             </div>
@@ -2299,10 +2299,10 @@ const handleExecuteImport = async () => {
 
               <!-- Media Preview -->
               <div
-                class="relative aspect-[3/2] rounded-xl overflow-hidden bg-slate-900 cursor-pointer"
+                class="relative aspect-[3/2] rounded-xl overflow-hidden bg-slate-950 cursor-pointer"
                 @click="previewPhoto = photo.photo_data"
               >
-                <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-cover hover:scale-105 transition duration-300" />
+                <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-contain hover:scale-105 transition duration-300" />
                 <span class="absolute top-2 right-2 px-2 py-0.5 bg-slate-950/80 backdrop-blur-md rounded-full text-[10px] text-purple-300 border border-purple-500/40 font-bold">
                   {{ photo.photo_data?.species_he || 'תמונה' }}
                 </span>
@@ -2502,8 +2502,8 @@ const handleExecuteImport = async () => {
             @click="handleAddPhotoToActiveGroup(photo)"
             class="group bg-slate-950 border border-slate-800 hover:border-purple-500 rounded-xl p-2 space-y-1.5 cursor-pointer transition"
           >
-            <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-900">
-              <img :src="photo.thumb_url || photo.thumbnail || photo.paths?.thumbnail" class="w-full h-full object-cover group-hover:scale-105 transition" />
+            <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950">
+              <img :src="photo.thumb_url || photo.thumbnail || photo.paths?.thumbnail" class="w-full h-full object-contain group-hover:scale-105 transition" />
             </div>
             <h5 class="text-xs font-bold text-white truncate">{{ photo.title || photo.filename }}</h5>
             <p class="text-[10px] text-slate-400 truncate">{{ photo.species_he }}</p>
