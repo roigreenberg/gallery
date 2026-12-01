@@ -20,7 +20,8 @@ import {
 } from 'lucide-vue-next';
 import PhotoInteractions from './PhotoInteractions.vue';
 import { subscribeToAuth, isUserOwner } from '../utils/firebase.js';
-import { replacePhotoImage, deletePhotoPermanently, switchPhotoVersion } from '../utils/uploaderService.js';
+import { replacePhotoImage, deletePhotoPermanently, switchPhotoVersion, updatePhotoMetadata, generatePhotoMetadataWithGemini } from '../utils/uploaderService.js';
+import { getGeminiApiKey } from '../utils/geminiCurator.js';
 
 const props = defineProps({
   photo: {
@@ -492,6 +493,121 @@ const handleSwitchVersion = async (targetVersionId) => {
   }
 };
 
+// Edit Photo Metadata (Owner Only)
+const isEditingMeta = ref(false);
+const isSavingMeta = ref(false);
+const isRunningAiMeta = ref(false);
+const editForm = ref({
+  title: '',
+  title_en: '',
+  species_he: '',
+  species_en: '',
+  species_la: '',
+  category: 'wildlife',
+  is_featured: false,
+  description: '',
+  description_en: '',
+  humorous_description: '',
+  humorous_description_en: '',
+  tags: ''
+});
+
+const openEditMeta = () => {
+  if (!props.photo) return;
+  const p = props.photo;
+  editForm.value = {
+    title: p.title || '',
+    title_en: p.title_en || '',
+    species_he: p.species_he || '',
+    species_en: p.species_en || '',
+    species_la: p.species_la || '',
+    category: p.categoryKey || 'wildlife',
+    is_featured: Boolean(p.is_featured),
+    description: p.description || '',
+    description_en: p.description_en || '',
+    humorous_description: p.humorous_description || '',
+    humorous_description_en: p.humorous_description_en || '',
+    tags: Array.isArray(p.tags) ? p.tags.join(', ') : ''
+  };
+  replaceError.value = '';
+  replaceSuccess.value = '';
+  isEditingMeta.value = true;
+};
+
+const handleRunAiMeta = async () => {
+  if (!props.photo || !currentUser.value || isRunningAiMeta.value) return;
+  isRunningAiMeta.value = true;
+  replaceError.value = '';
+  try {
+    const imgUrl = props.photo.display || props.photo.thumbnail;
+    const imgRes = await fetch(imgUrl);
+    if (!imgRes.ok) throw new Error('לא ניתן לטעון את התמונה לניתוח AI');
+    const blob = await imgRes.blob();
+
+    // Ensure WebP/JPEG blob under reasonable size via canvas if needed
+    const key = await getGeminiApiKey(currentUser.value);
+    const aiData = await generatePhotoMetadataWithGemini(blob, props.photo.exif || {}, key);
+
+    editForm.value.title = aiData.title || editForm.value.title;
+    editForm.value.title_en = aiData.title_en || editForm.value.title_en;
+    editForm.value.species_he = aiData.species_hebrew || editForm.value.species_he;
+    editForm.value.species_en = aiData.species_en || editForm.value.species_en;
+    editForm.value.species_la = aiData.species_latin || editForm.value.species_la;
+    editForm.value.category = aiData.category || editForm.value.category;
+    editForm.value.description = aiData.description || editForm.value.description;
+    editForm.value.description_en = aiData.description_en || editForm.value.description_en;
+    editForm.value.humorous_description = aiData.humorous_description || editForm.value.humorous_description;
+    editForm.value.humorous_description_en = aiData.humorous_description_en || editForm.value.humorous_description_en;
+    if (Array.isArray(aiData.tags) && aiData.tags.length > 0) {
+      editForm.value.tags = aiData.tags.join(', ');
+    }
+    replaceSuccess.value = 'ניתוח ה-AI הושלם! בדוק את השדות ולחץ "שמור שינויים".';
+  } catch (err) {
+    console.error('AI re-analysis error:', err);
+    replaceError.value = `שגיאה בניתוח AI: ${err.message}`;
+  } finally {
+    isRunningAiMeta.value = false;
+  }
+};
+
+const handleSaveMeta = async () => {
+  if (!props.photo || !currentUser.value || isSavingMeta.value) return;
+  isSavingMeta.value = true;
+  replaceError.value = '';
+  try {
+    const payload = await updatePhotoMetadata(props.photo, editForm.value, currentUser.value);
+    emit('photo-updated', {
+      photoId: props.photo.id,
+      metadata: {
+        title: payload.title,
+        title_en: payload.title_en,
+        species_he: payload.ai.species_hebrew,
+        species_en: payload.ai.species_en,
+        species_la: payload.ai.species_latin,
+        categoryKey: payload.category,
+        is_featured: payload.is_featured,
+        description: payload.ai.description,
+        description_en: payload.ai.description_en,
+        humorous_description: payload.ai.humorous_description,
+        humorous_description_en: payload.ai.humorous_description_en,
+        tags: payload.ai.tags
+      }
+    });
+    isEditingMeta.value = false;
+    replaceSuccess.value = props.currentLang === 'en' ? 'Details updated!' : 'הפרטים עודכנו בהצלחה!';
+    setTimeout(() => { replaceSuccess.value = ''; }, 4000);
+  } catch (err) {
+    console.error('Failed to save metadata:', err);
+    replaceError.value = `שגיאה בשמירת הפרטים: ${err.message}`;
+  } finally {
+    isSavingMeta.value = false;
+  }
+};
+
+watch(() => props.photo?.id, () => {
+  isEditingMeta.value = false;
+});
+
 onMounted(() => {
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleKeyDown);
@@ -906,13 +1022,24 @@ onUnmounted(() => {
                 @change="handleReplaceFileChange"
               />
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                <!-- Edit Metadata Button -->
+                <button
+                  type="button"
+                  @click="isEditingMeta ? (isEditingMeta = false) : openEditMeta()"
+                  :disabled="isReplacing"
+                  class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-500/40 text-sky-200 hover:text-white font-medium text-xs transition cursor-pointer disabled:opacity-50"
+                >
+                  <span>✏️</span>
+                  <span>{{ currentLang === 'en' ? 'Edit Details' : 'ערוך פרטים' }}</span>
+                </button>
+
                 <!-- Replace Image Button -->
                 <button
                   type="button"
                   @click="triggerReplaceFileInput"
                   :disabled="isReplacing"
-                  class="flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 hover:text-white font-medium text-xs transition cursor-pointer disabled:opacity-50"
+                  class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/40 text-amber-200 hover:text-white font-medium text-xs transition cursor-pointer disabled:opacity-50"
                   :title="currentLang === 'en' ? 'Upload a newly edited file to replace this photo while keeping all likes & comments' : 'העלה גרסה חדשה לתמונה זו תוך שמירת כל הלייקים, התגובות והפרטים'"
                 >
                   <span>🔄</span>
@@ -924,12 +1051,69 @@ onUnmounted(() => {
                   type="button"
                   @click="showDeleteConfirm = true"
                   :disabled="isReplacing"
-                  class="flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-600/40 text-rose-300 hover:text-rose-100 font-medium text-xs transition cursor-pointer disabled:opacity-50"
+                  class="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 border border-rose-600/40 text-rose-300 hover:text-rose-100 font-medium text-xs transition cursor-pointer disabled:opacity-50"
                   :title="currentLang === 'en' ? 'Delete this photo from the website' : 'מחק תמונה זו מהאתר'"
                 >
                   <span>🗑️</span>
                   <span>{{ currentLang === 'en' ? 'Delete Photo' : 'מחק תמונה' }}</span>
                 </button>
+              </div>
+
+              <!-- Inline Edit Photo Metadata Form -->
+              <div v-if="isEditingMeta" class="pt-3 border-t border-amber-500/20 space-y-2.5 text-xs">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-sky-300">עריכת פרטי תמונה</span>
+                  <button
+                    type="button"
+                    @click="handleRunAiMeta"
+                    :disabled="isRunningAiMeta || isSavingMeta"
+                    class="px-2.5 py-1 rounded-lg bg-indigo-600/40 hover:bg-indigo-600/60 border border-indigo-400/40 text-indigo-200 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+                  >
+                    <span v-if="isRunningAiMeta" class="w-3 h-3 rounded-full border-2 border-white border-t-transparent animate-spin"></span>
+                    <span v-else>🤖</span>
+                    <span>{{ isRunningAiMeta ? 'מנתח...' : 'נתח מחדש עם AI' }}</span>
+                  </button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input v-model="editForm.title" type="text" placeholder="כותרת (עברית)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                  <input v-model="editForm.title_en" type="text" placeholder="Title (English)" dir="ltr" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input v-model="editForm.species_he" type="text" placeholder="מין (עברית)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                  <input v-model="editForm.species_en" type="text" placeholder="Species (EN)" dir="ltr" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                  <input v-model="editForm.species_la" type="text" placeholder="Latin name" dir="ltr" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400" />
+                </div>
+
+                <div class="flex items-center gap-3">
+                  <select v-model="editForm.category" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400">
+                    <option value="wildlife">חיות בר (Wildlife)</option>
+                    <option value="landscape">נוף (Landscape)</option>
+                    <option value="macro">מאקרו (Macro)</option>
+                    <option value="astrophotography">אסטרונומיה (Astro)</option>
+                  </select>
+                  <label class="flex items-center gap-1.5 text-xs text-amber-300 cursor-pointer select-none">
+                    <input v-model="editForm.is_featured" type="checkbox" class="rounded accent-amber-400" />
+                    <span>נבחרת ⭐</span>
+                  </label>
+                </div>
+
+                <textarea v-model="editForm.description" rows="2" placeholder="תיאור בעברית..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"></textarea>
+                <textarea v-model="editForm.description_en" rows="2" dir="ltr" placeholder="Description in English..." class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-400"></textarea>
+
+                <input v-model="editForm.humorous_description" type="text" placeholder="כיתוב הומוריסטי (עברית)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-100 focus:outline-none focus:border-sky-400" />
+                <input v-model="editForm.humorous_description_en" type="text" dir="ltr" placeholder="Humorous caption (English)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-100 focus:outline-none focus:border-sky-400" />
+
+                <input v-model="editForm.tags" type="text" placeholder="תגיות (מופרדות בפסיק)" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-sky-400" />
+
+                <div class="flex items-center justify-end gap-2 pt-1">
+                  <button type="button" @click="isEditingMeta = false" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer">ביטול</button>
+                  <button type="button" @click="handleSaveMeta" :disabled="isSavingMeta" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs cursor-pointer flex items-center gap-1.5">
+                    <span v-if="isSavingMeta" class="w-3 h-3 rounded-full border-2 border-white border-t-transparent animate-spin"></span>
+                    <span>{{ isSavingMeta ? 'שומר...' : 'שמור שינויים' }}</span>
+                  </button>
+                </div>
               </div>
 
               <!-- Version History (Owner Only) -->

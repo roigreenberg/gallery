@@ -109,6 +109,11 @@ const allRawPhotos = computed(() => {
     if (!ov) return item;
     return {
       ...item,
+      title: ov.title !== undefined ? ov.title : item.title,
+      title_en: ov.title_en !== undefined ? ov.title_en : item.title_en,
+      category: ov.category !== undefined ? ov.category : item.category,
+      is_featured: ov.is_featured !== undefined ? ov.is_featured : item.is_featured,
+      ai: ov.ai ? { ...(item.ai || {}), ...ov.ai } : item.ai,
       display_url: ov.display_url || item.display_url,
       thumb_url: ov.thumb_url || item.thumb_url,
       width: ov.width || item.width,
@@ -193,7 +198,26 @@ const normalizedPhotos = computed(() => {
 
     const animalName = (speciesHe || titleHe).trim();
     const animalNameEn = (speciesEn || speciesLa || titleEn || animalName).trim();
-    const addedTs = p.processed_at || '';
+    let addedTs = p.processed_at || '';
+    if (!addedTs && p.created_at) {
+      if (typeof p.created_at?.toDate === 'function') {
+        addedTs = p.created_at.toDate().toISOString();
+      } else if (p.created_at?.seconds) {
+        addedTs = new Date(p.created_at.seconds * 1000).toISOString();
+      } else if (typeof p.created_at === 'string') {
+        addedTs = p.created_at;
+      }
+    }
+    if (!addedTs) {
+      const customIdMatch = String(p.id || '').match(/^photo_(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/);
+      if (customIdMatch) {
+        const [, y, m, d, hh, mm, ss] = customIdMatch;
+        addedTs = `${y}-${m}-${d}T${hh}:${mm}:${ss}`;
+      }
+    }
+    if (!addedTs) {
+      addedTs = '0000-00-00T00:00:00';
+    }
 
     // Canonical category determination
     const rawCat = (ai.category || p.category || 'wildlife').toLowerCase();
@@ -780,13 +804,14 @@ const handlePhotoDeleted = (photoId) => {
   }
 };
 
-const handlePhotoUpdated = ({ photoId, displayUrl, thumbUrl, exif }) => {
-  if (activePhoto.value && activePhoto.value.id === photoId) {
+const handlePhotoUpdated = (payload) => {
+  if (activePhoto.value && activePhoto.value.id === payload.photoId) {
     activePhoto.value = {
       ...activePhoto.value,
-      display: displayUrl,
-      thumbnail: thumbUrl,
-      exif: exif ? { ...activePhoto.value.exif, ...exif } : activePhoto.value.exif
+      ...(payload.displayUrl ? { display: payload.displayUrl } : {}),
+      ...(payload.thumbUrl ? { thumbnail: payload.thumbUrl } : {}),
+      ...(payload.exif ? { exif: { ...activePhoto.value.exif, ...payload.exif } } : {}),
+      ...(payload.metadata || {})
     };
   }
 };

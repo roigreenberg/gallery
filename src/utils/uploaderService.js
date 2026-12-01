@@ -1,7 +1,7 @@
 // uploaderService.js - Client-Side Owner Photo Processing & Cloudflare R2 Upload Pipeline
 import exifr from 'exifr';
 import { auth, db, isUserOwner } from './firebase.js';
-import { collection, addDoc, doc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import speciesRegistry from '../data/species_registry.json';
 import { logEvent, LOG_LEVELS } from './loggerService.js';
 
@@ -629,6 +629,84 @@ export const deletePhotoPermanently = async (photo, user) => {
 
   await logEvent(LOG_LEVELS.SUCCESS, 'delete', `Photo deleted successfully: ${photo.id}`);
   return true;
+};
+
+/**
+ * Update metadata (title, species, descriptions, humor, category, tags, featured)
+ * for an existing uploaded or catalog photo
+ */
+export const updatePhotoMetadata = async (photo, metadata, user) => {
+  if (!db || !isUserOwner(user)) throw new Error('Only the site owner can edit photo metadata');
+
+  const tagsList = Array.isArray(metadata.tags)
+    ? metadata.tags
+    : String(metadata.tags || '').split(',').map(t => t.trim()).filter(Boolean);
+
+  const tagsEnList = Array.isArray(metadata.tags_en)
+    ? metadata.tags_en
+    : String(metadata.tags_en || '').split(',').map(t => t.trim()).filter(Boolean);
+
+  const updatePayload = {
+    title: (metadata.title || '').trim() || photo.title || 'תמונת טבע',
+    title_en: (metadata.title_en || '').trim(),
+    category: metadata.category || photo.categoryKey || 'wildlife',
+    is_featured: Boolean(metadata.is_featured),
+    ai: {
+      title: (metadata.title || '').trim(),
+      title_en: (metadata.title_en || '').trim(),
+      species_hebrew: (metadata.species_he || '').trim(),
+      species_latin: (metadata.species_la || '').trim(),
+      species_en: (metadata.species_en || '').trim(),
+      category: metadata.category || photo.categoryKey || 'wildlife',
+      description: (metadata.description || '').trim(),
+      description_en: (metadata.description_en || '').trim(),
+      humorous_description: (metadata.humorous_description || '').trim(),
+      humorous_description_en: (metadata.humorous_description_en || '').trim(),
+      tags: tagsList,
+      tags_en: tagsEnList
+    },
+    updated_at: serverTimestamp()
+  };
+
+  if (photo.is_custom || photo.firestore_id) {
+    const docId = photo.firestore_id || photo.id;
+    await updateDoc(doc(db, 'custom_photos', docId), updatePayload);
+  } else {
+    await setDoc(doc(db, 'photo_overrides', photo.id), updatePayload, { merge: true });
+  }
+
+  // Sync curation_items if this photo exists on the exhibition board
+  try {
+    const cleanId = String(photo.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const curRef = doc(db, 'curation_items', cleanId);
+    const curSnap = await getDoc(curRef);
+    if (curSnap.exists()) {
+      const existingData = curSnap.data().photo_data || {};
+      await updateDoc(curRef, {
+        photo_data: {
+          ...existingData,
+          title: updatePayload.title,
+          title_en: updatePayload.title_en,
+          species_he: updatePayload.ai.species_hebrew,
+          species_en: updatePayload.ai.species_en,
+          species_la: updatePayload.ai.species_latin,
+          category: updatePayload.category,
+          humorous_description: updatePayload.ai.humorous_description,
+          humorous_description_en: updatePayload.ai.humorous_description_en
+        },
+        updated_at: serverTimestamp()
+      });
+    }
+  } catch (e) {
+    console.warn('Could not sync curation_items metadata:', e);
+  }
+
+  await logEvent(LOG_LEVELS.SUCCESS, 'edit', `Updated photo metadata: ${photo.id}`, {
+    title: updatePayload.title,
+    species: updatePayload.ai.species_hebrew
+  });
+
+  return updatePayload;
 };
 
 /**
