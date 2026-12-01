@@ -3,7 +3,7 @@ main = "index.js"
 compatibility_date = "2026-01-01"
 keep_vars = true
 
-# עדכן את bucket_name לשם המדויק של הדלי שלך ב-Cloudflare R2
+# שם הדלי המדויק ב-Cloudflare R2 (תואם ל-R2_BUCKET_NAME)
 [[r2_buckets]]
 binding = "MY_BUCKET"
-bucket_name = "gallery"
+bucket_name = "my-photo-gallery"
