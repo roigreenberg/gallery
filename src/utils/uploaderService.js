@@ -214,10 +214,17 @@ export const uploadBlobToR2 = async (blob, objectKey) => {
   }
 };
 
+const buildSpeciesHintText = (speciesHint) => {
+  if (!speciesHint) return '';
+  const parts = [speciesHint.species_he, speciesHint.species_en, speciesHint.species_la].filter(Boolean);
+  if (parts.length === 0) return '';
+  return `\n\nחשוב מאוד — תיקון/זיהוי ודאי מהצלם: המין המצולם בתמונה הוא "${parts.join(' / ')}". חובה להשתמש בזיהוי המין הזה בכל השדות (כותרת, שם מין בעברית/אנגלית/לטינית, תיאור, כיתוב הומוריסטי ותגיות) ולא לנחש מין אחר!`;
+};
+
 /**
  * Direct Gemini API fallback for owner when Worker AI is unconfigured or fails
  */
-const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey) => {
+const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey, speciesHint = null) => {
   const prompt = `אתה בוט מומחה לצילום טבע, זואולוגיה ובוטניקה בישראל עבור גלריית הצילום של רועי גרינברג.
 נתח את התצלום המצורף והחזר אך ורק אובייקט JSON תקין (ללא markdown וללא הערות) במבנה הבא:
 
@@ -237,7 +244,7 @@ const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey) => {
 }
 
 נתוני צילום נוספים לחילוץ הקשר:
-מצלמה: ${exifData?.camera || ''}, עדשה: ${exifData?.lens || ''}, תאריך: ${exifData?.date || ''}.`;
+מצלמה: ${exifData?.camera || ''}, עדשה: ${exifData?.lens || ''}, תאריך: ${exifData?.date || ''}.${buildSpeciesHintText(speciesHint)}`;
 
   const payload = {
     contents: [{
@@ -282,7 +289,7 @@ const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey) => {
  * Analyze image and generate bilingual metadata using Gemini AI via secure Worker proxy
  * (with automatic fallback to owner's Firestore Gemini key if Worker fails)
  */
-export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData, optionalKey = '') => {
+export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData, optionalKey = '', speciesHint = null) => {
   if (!auth?.currentUser) {
     throw new Error('יש להתחבר עם חשבון מנהל (Google) על מנת להשתמש ב-AI');
   }
@@ -301,8 +308,14 @@ export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData
 
   await logEvent(LOG_LEVELS.INFO, 'ai', 'Sending photo to Cloudflare Worker for Gemini AI analysis...', {
     camera: exifData?.camera,
-    lens: exifData?.lens
+    lens: exifData?.lens,
+    speciesHint: speciesHint?.species_he || speciesHint?.species_en || ''
   });
+
+  const hintText = buildSpeciesHintText(speciesHint);
+  const workerExifData = hintText
+    ? { ...(exifData || {}), date: `${exifData?.date || ''}${hintText}` }
+    : exifData;
 
   let parsed = null;
   let workerError = '';
@@ -316,7 +329,8 @@ export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData
       },
       body: JSON.stringify({
         base64Data,
-        exifData
+        exifData: workerExifData,
+        speciesHint
       })
     });
 
@@ -339,7 +353,7 @@ export const generatePhotoMetadataWithGemini = async (imageDisplayBlob, exifData
   if (!parsed) {
     if (optionalKey && optionalKey.trim().length > 10) {
       await logEvent(LOG_LEVELS.WARN, 'ai', `Worker AI failed (${workerError}), falling back to owner Gemini key...`, { error: workerError });
-      parsed = await callGeminiDirectlyForPhoto(base64Data, exifData, optionalKey.trim());
+      parsed = await callGeminiDirectlyForPhoto(base64Data, exifData, optionalKey.trim(), speciesHint);
     } else {
       await logEvent(LOG_LEVELS.ERROR, 'ai', `Worker AI analysis returned error: ${workerError}`, { error: workerError });
       throw new Error(`AI error: ${workerError}`);

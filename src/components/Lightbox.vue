@@ -560,14 +560,23 @@ const handleRunAiMeta = async () => {
       throw new Error('חסימת CORS בגישה לתמונה ב-R2. יש להפעיל CORS Policy (GET) בדלי R2 ב-Cloudflare.');
     }
 
+    const speciesHint = {
+      species_he: editForm.value.species_he.trim(),
+      species_en: editForm.value.species_en.trim(),
+      species_la: editForm.value.species_la.trim()
+    };
+    const userEditedSpeciesHe = editForm.value.species_he.trim() !== (props.photo.species_he || '').trim() && editForm.value.species_he.trim() !== '';
+    const userEditedSpeciesEn = editForm.value.species_en.trim() !== (props.photo.species_en || '').trim() && editForm.value.species_en.trim() !== '';
+    const userEditedSpeciesLa = editForm.value.species_la.trim() !== (props.photo.species_la || '').trim() && editForm.value.species_la.trim() !== '';
+
     const key = await getGeminiApiKey(currentUser.value);
-    const aiData = await generatePhotoMetadataWithGemini(blob, props.photo.exif || {}, key);
+    const aiData = await generatePhotoMetadataWithGemini(blob, props.photo.exif || {}, key, speciesHint);
 
     editForm.value.title = aiData.title || editForm.value.title;
     editForm.value.title_en = aiData.title_en || editForm.value.title_en;
-    editForm.value.species_he = aiData.species_hebrew || editForm.value.species_he;
-    editForm.value.species_en = aiData.species_en || editForm.value.species_en;
-    editForm.value.species_la = aiData.species_latin || editForm.value.species_la;
+    if (!userEditedSpeciesHe) editForm.value.species_he = aiData.species_hebrew || editForm.value.species_he;
+    if (!userEditedSpeciesEn) editForm.value.species_en = aiData.species_en || editForm.value.species_en;
+    if (!userEditedSpeciesLa) editForm.value.species_la = aiData.species_latin || editForm.value.species_la;
     editForm.value.category = aiData.category || editForm.value.category;
     editForm.value.description = aiData.description || editForm.value.description;
     editForm.value.description_en = aiData.description_en || editForm.value.description_en;
