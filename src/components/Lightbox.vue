@@ -542,7 +542,8 @@ const handleRunAiMeta = async () => {
     const imgUrl = props.photo.display || props.photo.thumbnail;
     let blob = null;
     try {
-      const imgRes = await fetch(imgUrl);
+      const bustUrl = imgUrl + (imgUrl.includes('?') ? '&' : '?') + 'cors=1';
+      const imgRes = await fetch(bustUrl, { mode: 'cors', cache: 'no-store' });
       if (imgRes.ok) blob = await imgRes.blob();
     } catch (corsErr) {
       // Fallback via Cloudflare Worker if R2 bucket doesn't have CORS GET enabled yet
