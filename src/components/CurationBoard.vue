@@ -106,17 +106,11 @@ const previewPhoto = ref(null);
 
 const homeUrl = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
 
-onMounted(() => {
-  unsubAuth = subscribeToAuth(async (user) => {
-    currentUser.value = user;
-    isOwner.value = isUserOwner(user);
-    isAuthLoading.value = false;
-
-    if (user) {
-      const key = await getGeminiApiKey(user);
-      geminiApiKey.value = key;
-    }
-  });
+const attachFirestoreListeners = () => {
+  if (unsubItems) unsubItems();
+  if (unsubGroups) unsubGroups();
+  if (unsubOverrides) unsubOverrides();
+  if (unsubCustom) unsubCustom();
 
   unsubItems = subscribeToCurationItems((items) => {
     curationItems.value = items;
@@ -142,6 +136,22 @@ onMounted(() => {
       customPhotosLoaded.value = true;
     }, (err) => console.warn('custom_photos listener in curation:', err));
   }
+};
+
+onMounted(() => {
+  unsubAuth = subscribeToAuth(async (user) => {
+    currentUser.value = user;
+    isOwner.value = isUserOwner(user);
+    isAuthLoading.value = false;
+
+    // Re-attach Firestore listeners on auth state change so signing in immediately loads votes & groups
+    attachFirestoreListeners();
+
+    if (user) {
+      const key = await getGeminiApiKey(user);
+      geminiApiKey.value = key;
+    }
+  });
 });
 
 onUnmounted(() => {
@@ -576,24 +586,33 @@ const handleConfirmCreateGroupFromSelection = async () => {
 
 // Voting Actions
 const handleVote = async (photoId, score) => {
-  if (!currentUser.value) {
+  let activeUser = currentUser.value;
+  if (!activeUser) {
     try {
-      await loginWithGoogle();
-    } catch (e) {}
-    return;
+      activeUser = await loginWithGoogle();
+      if (activeUser) {
+        currentUser.value = activeUser;
+      }
+    } catch (e) {
+      alert('כדי לדרג תמונות יש להתחבר עם חשבון Google.\nאם חלון ההתחברות נחסם (למשל מתוך וואטסאפ), פתח את הקישור בדפדפן רגיל (Chrome/Safari) ולחץ על "התחבר להצבעה" בראש הדף.');
+      return;
+    }
+    if (!activeUser) return;
   }
+
   const item = effectiveCurationItems.value.find(i => i.photo_id === photoId || i.id === photoId);
   if (!item) return;
-  const currentVote = item?.votes?.[currentUser.value.uid]?.score;
+  const currentVote = item?.votes?.[activeUser.uid]?.score;
 
   try {
     if (currentVote === score) {
-      await removeVoteOnCurationItem(photoId, currentUser.value);
+      await removeVoteOnCurationItem(photoId, activeUser);
     } else {
-      await voteOnCurationItem(photoId, currentUser.value, score, item.photo_data);
+      await voteOnCurationItem(photoId, activeUser, score, item.photo_data);
     }
   } catch (err) {
     console.error('Vote error:', err);
+    alert('שגיאה בשמירת הדירוג: ' + (err.message || err));
   }
 };
 
@@ -1119,19 +1138,6 @@ const handleExecuteImport = async () => {
             <span>תת-קבוצה (ראש בראש)</span>
           </button>
 
-          <!-- Revert Accidental Sure Button (Owner only) -->
-          <button
-            v-if="isOwner && sureCount > 0"
-            type="button"
-            @click="handleRevertAccidentalSure"
-            :disabled="isRevertingSure"
-            class="px-3 py-2 rounded-xl bg-amber-950/60 hover:bg-amber-900/80 text-amber-300 text-xs font-bold border border-amber-600/40 transition shadow-sm flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            title="שחזר את כל התמונות בבטוחות בחזרה לאפשריות ומאגר (הדירוגים יישמרו)"
-          >
-            <span>↩️</span>
-            <span>{{ isRevertingSure ? 'משחזר...' : 'שחזר בטוחות למאגר' }}</span>
-          </button>
-
           <!-- Gemini Key Config -->
           <button
             type="button"
@@ -1144,6 +1150,27 @@ const handleExecuteImport = async () => {
           </button>
         </div>
       </header>
+
+      <!-- Guest Notice Banner (Shown when not signed in) -->
+      <div
+        v-if="!currentUser"
+        class="bg-sky-950/50 border border-sky-500/40 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3"
+      >
+        <div class="flex items-center gap-3 text-xs sm:text-sm text-sky-100">
+          <span class="text-xl shrink-0">🔒</span>
+          <div>
+            <p class="font-bold text-white">כדי לראות את הדירוגים הקיימים ולהצביע על התמונות יש להתחבר עם Google</p>
+            <p class="text-[11px] text-sky-200/80">ללא התחברות מוצגות המועמדויות הבסיסיות בלבד, והדירוגים של המשתתפים האחרים מוסתרים. (בוואטסאפ/פייסבוק מומלץ לפתוח בדפדפן Chrome/Safari)</p>
+          </div>
+        </div>
+        <button
+          type="button"
+          @click="loginWithGoogle"
+          class="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-900 text-xs font-bold transition shadow-md cursor-pointer shrink-0"
+        >
+          התחבר עם Google לדירוג
+        </button>
+      </div>
 
       <!-- View Navigation Tabs: Board Columns vs Sub-Groups ("Head to Head") vs Pool -->
       <div class="flex items-center justify-between border-b border-slate-800/80 pb-3">
