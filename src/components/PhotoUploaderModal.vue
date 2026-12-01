@@ -57,9 +57,10 @@ const liveLogs = ref([]);
 const showLiveLogs = ref(false);
 let unsubLogs = null;
 
-// Gemini API Key management
+// Gemini API Key management (loaded automatically from Firebase admin_config/secrets)
 const geminiApiKey = ref('');
 const isKeyConfigured = ref(false);
+const isLoadingKey = ref(true);
 const showKeyInput = ref(false);
 
 const handleSaveKey = async () => {
@@ -84,10 +85,14 @@ onMounted(async () => {
     }, (err) => console.warn('Custom photos listener in uploader:', err));
   }
 
-  const key = await getGeminiApiKey(props.currentUser);
-  if (key) {
-    geminiApiKey.value = key;
-    isKeyConfigured.value = true;
+  try {
+    const key = await getGeminiApiKey(props.currentUser);
+    if (key) {
+      geminiApiKey.value = key;
+      isKeyConfigured.value = true;
+    }
+  } finally {
+    isLoadingKey.value = false;
   }
 });
 
@@ -485,23 +490,20 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
       <div class="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
         
         <!-- Gemini Key Banner -->
-        <div class="p-3 bg-indigo-950/40 border border-indigo-500/30 rounded-2xl text-xs space-y-2">
+        <div v-if="!isLoadingKey" class="p-3 bg-indigo-950/40 border border-indigo-500/30 rounded-2xl text-xs space-y-2">
           <div class="flex items-center justify-between">
             <span class="font-bold text-indigo-300 flex items-center gap-1.5">
               <span>🤖</span>
               <span>אוצר הבינה המלאכותית (Gemini API)</span>
             </span>
-            <button
-              v-if="isKeyConfigured"
-              type="button"
-              @click="showKeyInput = !showKeyInput"
-              class="text-indigo-400 hover:text-white text-[11px] underline cursor-pointer"
-            >
-              {{ showKeyInput ? 'הסתר' : 'ערוך מפתח' }}
-            </button>
+            <span v-if="isKeyConfigured" class="text-[11px] text-emerald-400 font-medium flex items-center gap-1">
+              <span>✓</span>
+              <span>מחובר דרך Firebase</span>
+            </span>
           </div>
 
-          <div v-if="!isKeyConfigured || showKeyInput" class="space-y-2 pt-1 border-t border-indigo-500/20">
+          <div v-if="!isKeyConfigured" class="space-y-2 pt-1 border-t border-indigo-500/20">
+            <p class="text-[11px] text-amber-300">לא נמצא מפתח Gemini ב-Firebase (`admin_config/secrets`). ניתן לשמור מפתח כאן חד-פעמית:</p>
             <div class="flex items-center gap-2">
               <input
                 v-model="geminiApiKey"
@@ -517,10 +519,6 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
                 שמור
               </button>
             </div>
-          </div>
-          <div v-else class="text-[11px] text-emerald-400 font-medium flex items-center gap-1">
-            <span>✓</span>
-            <span>מחובר - מזהה אוטומטית מינים, כותרות, תיאורים והומור עבור תמונות חדשות</span>
           </div>
         </div>
 

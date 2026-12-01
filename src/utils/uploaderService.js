@@ -619,6 +619,14 @@ export const deletePhotoPermanently = async (photo, user) => {
     }, { merge: true });
   }
 
+  // Also remove from curation_items so deleted photos do not remain on the exhibition board
+  try {
+    const cleanId = String(photo.id).replace(/[^a-zA-Z0-9_-]/g, '_');
+    await deleteDoc(doc(db, 'curation_items', cleanId));
+  } catch (e) {
+    console.warn('Could not delete curation_items entry:', e);
+  }
+
   await logEvent(LOG_LEVELS.SUCCESS, 'delete', `Photo deleted successfully: ${photo.id}`);
   return true;
 };

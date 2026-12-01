@@ -2,11 +2,14 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue';
 import {
   auth,
+  db,
   subscribeToAuth,
   loginWithGoogle,
   logoutUser,
   isUserOwner
 } from '../utils/firebase.js';
+import { collection, onSnapshot } from 'firebase/firestore';
+import { subscribeToPhotoOverrides } from '../utils/uploaderService.js';
 import {
   subscribeToCurationItems,
   subscribeToSubGroups,
@@ -47,8 +50,13 @@ let unsubAuth = null;
 // Curation Data
 const curationItems = ref([]);
 const subGroups = ref([]);
+const photoOverrides = ref({});
+const customPhotoIds = ref(new Set());
+const customPhotosLoaded = ref(false);
 let unsubItems = null;
 let unsubGroups = null;
+let unsubOverrides = null;
+let unsubCustom = null;
 
 // UI States
 const activeArea = ref('exhibition'); // 'exhibition' | 'wall' | 'all'
@@ -117,12 +125,31 @@ onMounted(() => {
   unsubGroups = subscribeToSubGroups((groups) => {
     subGroups.value = groups;
   });
+
+  unsubOverrides = subscribeToPhotoOverrides((overrides) => {
+    photoOverrides.value = overrides || {};
+  });
+
+  if (db) {
+    unsubCustom = onSnapshot(collection(db, 'custom_photos'), (snap) => {
+      const ids = new Set();
+      snap.forEach(d => {
+        ids.add(d.id);
+        const data = d.data();
+        if (data?.id) ids.add(data.id);
+      });
+      customPhotoIds.value = ids;
+      customPhotosLoaded.value = true;
+    }, (err) => console.warn('custom_photos listener in curation:', err));
+  }
 });
 
 onUnmounted(() => {
   if (unsubAuth) unsubAuth();
   if (unsubItems) unsubItems();
   if (unsubGroups) unsubGroups();
+  if (unsubOverrides) unsubOverrides();
+  if (unsubCustom) unsubCustom();
 });
 
 // Computed photo stats & calculations
@@ -170,11 +197,17 @@ const getScoreEmoji = (score) => {
   return { emoji: '👎', text: 'פחות מתאים (-1)', color: 'text-rose-400 bg-rose-500/10 border-rose-500/30' };
 };
 
-// Automatically derive exhibition items from initialPhotos (196 exhibition candidates)
+const initialPhotoIds = computed(() => {
+  return new Set((props.initialPhotos || []).map(p => p.id));
+});
+
+// Automatically derive exhibition items from initialPhotos (195 exhibition candidates)
 const defaultExhibitionItems = computed(() => {
+  const overrides = photoOverrides.value || {};
   return (props.initialPhotos || [])
-    .filter(p => p.is_exhibition_candidate || p.exhibition?.candidate)
+    .filter(p => (p.is_exhibition_candidate || p.exhibition?.candidate) && !overrides[p.id]?.deleted)
     .map(p => {
+      const ov = overrides[p.id] || {};
       const score = p.exhibition_score || p.exhibition?.score || 1;
       // Link 2 / Score 2 (121 photos) -> 'maybe' (מועמדות אפשריות)
       // Link 1 / Score 1 (74 photos) -> 'pool' (מאגר כללי לתערוכה)
@@ -186,8 +219,8 @@ const defaultExhibitionItems = computed(() => {
           id: p.id,
           title: p.title || p.ai?.title || p.filename || '',
           title_en: p.title_en || p.ai?.title_en || '',
-          thumbnail: p.thumb_url || p.paths?.thumbnail || p.thumbnail || '',
-          display: p.display_url || p.paths?.display || p.display || '',
+          thumbnail: ov.thumb_url || p.thumb_url || p.paths?.thumbnail || p.thumbnail || '',
+          display: ov.display_url || p.display_url || p.paths?.display || p.display || '',
           species_he: p.species_he || p.ai?.species_hebrew || '',
           species_en: p.species_en || p.ai?.species_en || '',
           species_la: p.species_la || p.ai?.species_latin || '',
@@ -195,7 +228,7 @@ const defaultExhibitionItems = computed(() => {
           humorous_description: p.humorous_description || p.ai?.humorous_description || '',
           humorous_description_en: p.humorous_description_en || p.ai?.humorous_description_en || '',
           exhibition_score: score,
-          exif: p.exif || {}
+          exif: ov.exif || p.exif || {}
         },
         area: 'exhibition',
         status: status,
@@ -211,6 +244,7 @@ const defaultExhibitionItems = computed(() => {
 
 // Merged items: default exhibition candidates + any custom overrides/votes from Firestore
 const effectiveCurationItems = computed(() => {
+  const overrides = photoOverrides.value || {};
   const map = new Map();
   for (const item of defaultExhibitionItems.value) {
     map.set(item.id, item);
@@ -218,6 +252,19 @@ const effectiveCurationItems = computed(() => {
 
   for (const fireItem of curationItems.value) {
     const key = fireItem.photo_id || fireItem.id;
+
+    // Skip if deleted via photo_overrides or explicitly removed from exhibition
+    if (overrides[key]?.deleted || fireItem.status === 'removed') {
+      map.delete(key);
+      continue;
+    }
+
+    // If this was an uploaded custom photo (not in static catalog) and it was deleted from custom_photos, hide it
+    if (customPhotosLoaded.value && !initialPhotoIds.value.has(key) && !customPhotoIds.value.has(key)) {
+      map.delete(key);
+      continue;
+    }
+
     if (map.has(key)) {
       const def = map.get(key);
 
@@ -490,6 +537,29 @@ const handleMoveStatus = async (photoId, newStatus, newArea = null) => {
     await updateCurationStatus(photoId, updates, item?.photo_data);
   } catch (err) {
     console.error('Status update error:', err);
+  }
+};
+
+// Remove photo from exhibition curation board (without deleting from main gallery)
+const handleRemoveFromCuration = async (item) => {
+  if (!isOwner.value || !item) return;
+  const title = item.photo_data?.title || item.id || 'תמונה זו';
+  if (!confirm(`האם להסיר את "${title}" מלוח התערוכה?\n(התמונה תישאר בגלריה הראשית של האתר)`)) {
+    return;
+  }
+  const photoId = item.photo_id || item.id;
+  try {
+    if (initialPhotoIds.value.has(photoId)) {
+      await updateCurationStatus(photoId, { status: 'removed', groupId: null, groupName: null, is_manual_move: true }, item.photo_data);
+    } else {
+      await removeCurationItem(photoId);
+    }
+    if (previewPhoto.value && (previewPhoto.value.id === photoId)) {
+      previewPhoto.value = null;
+    }
+  } catch (err) {
+    console.error('Remove from curation error:', err);
+    alert('שגיאה בהסרה מהתערוכה: ' + err.message);
   }
 };
 
@@ -1218,6 +1288,14 @@ const handleExecuteImport = async () => {
                 >
                   למאגר ➡
                 </button>
+                <button
+                  type="button"
+                  @click.stop="handleRemoveFromCuration(item)"
+                  class="text-rose-400/80 hover:text-rose-300 cursor-pointer"
+                  title="הסר מהתערוכה"
+                >
+                  🗑️
+                </button>
               </div>
             </div>
 
@@ -1372,6 +1450,14 @@ const handleExecuteImport = async () => {
                 <button type="button" @click="handleMoveStatus(item.id, 'pool')" class="text-slate-400 hover:underline cursor-pointer">
                   העבר למאגר ➡
                 </button>
+                <button
+                  type="button"
+                  @click.stop="handleRemoveFromCuration(item)"
+                  class="text-rose-400/80 hover:text-rose-300 cursor-pointer"
+                  title="הסר מהתערוכה"
+                >
+                  🗑️
+                </button>
               </div>
             </div>
 
@@ -1517,6 +1603,14 @@ const handleExecuteImport = async () => {
                 <button type="button" @click="handleMoveStatus(item.id, 'sure')" class="text-amber-300 hover:underline cursor-pointer">
                   🌟 בטוחה ⬅
                 </button>
+                <button
+                  type="button"
+                  @click.stop="handleRemoveFromCuration(item)"
+                  class="text-rose-400/80 hover:text-rose-300 cursor-pointer"
+                  title="הסר מהתערוכה"
+                >
+                  🗑️
+                </button>
               </div>
             </div>
 
@@ -1583,6 +1677,14 @@ const handleExecuteImport = async () => {
                   title="החזר לאפשרית"
                 >
                   ↩
+                </button>
+                <button
+                  type="button"
+                  @click.stop="handleRemoveFromCuration(item)"
+                  class="text-xs text-rose-400 hover:text-rose-200 px-2 py-1 bg-slate-800 rounded cursor-pointer"
+                  title="הסר מהתערוכה"
+                >
+                  🗑️
                 </button>
               </div>
             </div>
