@@ -244,7 +244,12 @@ const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey, speciesH
 }
 
 נתוני צילום נוספים לחילוץ הקשר:
-מצלמה: ${exifData?.camera || ''}, עדשה: ${exifData?.lens || ''}, תאריך: ${exifData?.date || ''}.${buildSpeciesHintText(speciesHint)}`;
+מצלמה: ${exifData?.camera || ''}, עדשה: ${exifData?.lens || ''}, תאריך: ${exifData?.date || ''}.${buildSpeciesHintText(speciesHint)}
+
+כללי בדיקה עצמית מחייבים לפני החזרת התשובה (חובה לוודא התאמה מלאה!):
+1. זהה את בעל החיים/צמח המדויק (שים לב להבדלים בין מינים נפוצים בישראל, למשל חרדון מצוי מול חרדון צב, מיני עופות דומים וכו').
+2. בדוק ששם המין ב-"species_hebrew", "species_en" ו-"species_latin" מתארים בדיוק את אותו מין ביולוגי.
+3. בדוק ש-"title", "title_en", "description", "description_en", "humorous_description", "humorous_description_en", והתגיות תואמים ב-100% לאותו מין בדיוק! אסור בשום אופן שיופיע מין אחד ב-"species_hebrew" ומין או חיה אחרת בכותרת או בתיאור.`;
 
   const payload = {
     contents: [{
@@ -259,7 +264,8 @@ const callGeminiDirectlyForPhoto = async (base64Data, exifData, apiKey, speciesH
       ]
     }],
     generationConfig: {
-      responseMimeType: 'application/json'
+      responseMimeType: 'application/json',
+      temperature: 0.2
     }
   };
 

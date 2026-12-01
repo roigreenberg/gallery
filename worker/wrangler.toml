@@ -1,0 +1,9 @@
+name = "gallery-uploader"
+main = "index.js"
+compatibility_date = "2026-01-01"
+keep_vars = true
+
+# עדכן את bucket_name לשם המדויק של הדלי שלך ב-Cloudflare R2
+[[r2_buckets]]
+binding = "MY_BUCKET"
+bucket_name = "gallery"
