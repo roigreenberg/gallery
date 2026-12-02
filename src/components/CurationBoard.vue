@@ -1217,8 +1217,8 @@ const handleCreateGroup = async () => {
 
 // Gemini AI Critique
 const handleRequestCritique = async (item) => {
-  if (!geminiApiKey.value) {
-    showApiKeyModal.value = true;
+  if (!isOwner.value) {
+    alert('ניתוח AI זמין לבעל האתר בלבד.');
     return;
   }
 
@@ -1239,8 +1239,8 @@ const handleRequestCritique = async (item) => {
 
 // Gemini Head-to-Head Comparison
 const handleCompareGroup = async (group) => {
-  if (!geminiApiKey.value) {
-    showApiKeyModal.value = true;
+  if (!isOwner.value) {
+    alert('השוואת AI זמינה לבעל האתר בלבד.');
     return;
   }
 

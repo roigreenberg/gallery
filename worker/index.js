@@ -1,3 +1,41 @@
+async function callGeminiWithFallback(apiKey, payload) {
+  const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.0-flash'];
+  let lastErr = '';
+
+  for (const model of candidateModels) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) return await res.json();
+    lastErr = `${model}: ${res.status} - ${await res.text()}`;
+  }
+
+  // גיבוי אוטומטי: שליפת רשימת המודלים הזמינים מגוגל ובחירת מודל flash פעיל
+  try {
+    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      const available = (listData.models || []).filter(m =>
+        (m.supportedGenerationMethods || []).includes('generateContent') &&
+        m.name.includes('flash')
+      );
+      for (const m of available.slice(0, 3)) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${m.name}:generateContent?key=${apiKey}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) return await res.json();
+        lastErr = `${m.name}: ${res.status} - ${await res.text()}`;
+      }
+    }
+  } catch (e) {}
+
+  throw new Error(`Gemini error: ${lastErr}`);
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') {
@@ -96,57 +134,36 @@ export default {
         }
       };
 
-      const candidateModels = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.0-flash'];
-      let geminiRes = null;
-      let lastErr = '';
+      try {
+        const result = await callGeminiWithFallback(apiKey, payload);
+        const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
+        const match = rawText.trim().match(/\{[\s\S]*\}/);
+        return new Response(match ? match[0] : rawText.trim(), { status: 200, headers: corsHeaders });
+      } catch (gemErr) {
+        return new Response(JSON.stringify({ error: gemErr.message }), { status: 500, headers: corsHeaders });
+      }
+    }
 
-      for (const model of candidateModels) {
-        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+    // ייעוץ אוצרות והשוואת תמונות עם Gemini AI (/curate)
+    if (url.pathname === '/curate') {
+      const apiKey = env.GEMINI_API_KEY;
+      if (!apiKey) {
+        return new Response(JSON.stringify({ error: 'GEMINI_API_KEY is not configured in Cloudflare Worker Settings' }), { status: 500, headers: corsHeaders });
+      }
+      const { prompt } = await request.json();
+      if (!prompt) {
+        return new Response(JSON.stringify({ error: 'Missing prompt' }), { status: 400, headers: corsHeaders });
+      }
+      try {
+        const result = await callGeminiWithFallback(apiKey, {
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.4 }
         });
-        if (res.ok) {
-          geminiRes = res;
-          break;
-        }
-        lastErr = `${model}: ${res.status} - ${await res.text()}`;
+        const text = result.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        return new Response(JSON.stringify({ text }), { status: 200, headers: corsHeaders });
+      } catch (gemErr) {
+        return new Response(JSON.stringify({ error: gemErr.message }), { status: 500, headers: corsHeaders });
       }
-
-      // גיבוי אוטומטי: שליפת רשימת המודלים הזמינים מגוגל ובחירת מודל flash פעיל
-      if (!geminiRes) {
-        try {
-          const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`);
-          if (listRes.ok) {
-            const listData = await listRes.json();
-            const available = (listData.models || []).filter(m =>
-              (m.supportedGenerationMethods || []).includes('generateContent') &&
-              m.name.includes('flash')
-            );
-            for (const m of available.slice(0, 3)) {
-              const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/${m.name}:generateContent?key=${apiKey}`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload)
-              });
-              if (res.ok) {
-                geminiRes = res;
-                break;
-              }
-              lastErr = `${m.name}: ${res.status} - ${await res.text()}`;
-            }
-          }
-        } catch (e) {}
-      }
-
-      if (!geminiRes) {
-        return new Response(JSON.stringify({ error: `Gemini error: ${lastErr}` }), { status: 500, headers: corsHeaders });
-      }
-
-      const result = await geminiRes.json();
-      const rawText = result.candidates?.[0]?.content?.parts?.[0]?.text || '{}';
-      const match = rawText.trim().match(/\{[\s\S]*\}/);
-      return new Response(match ? match[0] : rawText.trim(), { status: 200, headers: corsHeaders });
     }
 
     // העלאת תמונה ל-R2

@@ -1,6 +1,7 @@
 // geminiCurator.js - AI Curator service powered by Gemini API
-import { db, isUserOwner } from './firebase.js';
+import { auth, db, isUserOwner } from './firebase.js';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
+import { R2_CONFIG } from './uploaderService.js';
 
 const DEFAULT_API_KEY = typeof import.meta !== 'undefined' && import.meta.env?.PUBLIC_GEMINI_API_KEY 
   ? import.meta.env.PUBLIC_GEMINI_API_KEY 
@@ -71,10 +72,64 @@ export const saveGeminiApiKey = async (key, user) => {
 };
 
 /**
+ * Call Gemini text generation via secure Cloudflare Worker (/curate) first,
+ * with fallback to direct Gemini API if a local apiKey is supplied.
+ */
+const callGeminiCuratorText = async (prompt, apiKey = '') => {
+  let workerErr = '';
+
+  if (auth?.currentUser && isUserOwner(auth.currentUser)) {
+    try {
+      const idToken = await auth.currentUser.getIdToken();
+      const res = await fetch(`${R2_CONFIG.workerUrl}/curate`, {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ prompt })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.text) return data.text;
+      } else {
+        workerErr = await res.text();
+      }
+    } catch (e) {
+      workerErr = e.message;
+    }
+  }
+
+  if (apiKey && apiKey.trim().length > 10) {
+    const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-3.1-flash-lite'];
+    let lastErr = '';
+    for (const model of models) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey.trim()}`;
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      });
+      if (response.ok) {
+        const result = await response.json();
+        const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) return text;
+      } else {
+        lastErr = `${response.status} - ${await response.text()}`;
+      }
+    }
+    throw new Error(`שגיאת Gemini API: ${lastErr}`);
+  }
+
+  throw new Error(workerErr ? `שגיאת AI בשרת: ${workerErr}` : 'יש להתחבר כבעלים כדי להשתמש בייעוץ ה-AI.');
+};
+
+/**
  * Request Gemini critique for a single exhibition candidate
  */
-export const requestPhotoCritique = async (photo, apiKey) => {
-  if (!apiKey) throw new Error('נא להזין מפתח Gemini API כדי להשתמש באוצר הדיגיטלי.');
+export const requestPhotoCritique = async (photo, apiKey = '') => {
 
   const prompt = `אתה אוצר בכיר של גלריית צילום טבע ואמנות יוקרתית. 
 צלם הטבע רועי גרינברג שוקל לכלול את התצלום הבא בתערוכת יחיד או בקיר תמונות מרכזי.
@@ -97,34 +152,13 @@ export const requestPhotoCritique = async (photo, apiKey) => {
 3. 🖼️ **התאמה להדפסה גדולה בתערוכה** (האם הפריים מתאים להדפסה ברוחב מטר ומעלה? נקודות לשים לב אליהן)
 4. 💡 **הכרעה והמלצת אוצר**: האם התמונה הזו היא מועמדת בטוחה (חובה), אפשרית, או מתאימה יותר לקיר תמונות?`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        parts: [{ text: prompt }]
-      }]
-    })
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`שגיאת Gemini API: ${response.status} - ${errText}`);
-  }
-
-  const result = await response.json();
-  const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('לא התקבלה תשובה מ-Gemini');
-  return text;
+  return await callGeminiCuratorText(prompt, apiKey);
 };
 
 /**
  * Request Gemini head-to-head comparison for a sub-group
  */
-export const requestGroupComparison = async (groupName, photos, apiKey) => {
-  if (!apiKey) throw new Error('נא להזין מפתח Gemini API כדי להשתמש באוצר הדיגיטלי.');
+export const requestGroupComparison = async (groupName, photos, apiKey = '') => {
   if (!photos || photos.length < 2) throw new Error('נדרשות לפחות 2 תמונות להשוואה.');
 
   const photosListText = photos.map((p, idx) => `
@@ -146,25 +180,5 @@ ${photosListText}
 2. 🏆 **הכרעת האוצר - המנצחת**: איזו תמונה היא הטובה ביותר לתערוכה ראשית ולמה?
 3. 🥈 **המלצה למקום השני**: האם לשמור אותה כחלופה או להעביר אותה לקיר תמונות?`;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${apiKey}`;
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{
-        parts: [{ text: prompt }]
-      }]
-    })
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`שגיאת Gemini API: ${response.status} - ${errText}`);
-  }
-
-  const result = await response.json();
-  const text = result.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error('לא התקבלה תשובה מ-Gemini');
-  return text;
+  return await callGeminiCuratorText(prompt, apiKey);
 };
