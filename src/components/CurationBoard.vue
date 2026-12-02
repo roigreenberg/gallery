@@ -1413,9 +1413,13 @@ const exportPhotoNamesList = async () => {
       cleanOriginalName(initDoc?.filename) ||
       (isGeneratedPhotoId(pid) ? '' : pid);
 
-    if (!originalFilename && (pd.exif?.date_time_original || customDoc?.exif?.date_time_original)) {
-      notes.push(`צולם: ${pd.exif?.date_time_original || customDoc?.exif?.date_time_original}`);
-    }
+    const captureDate =
+      pd.exif?.date_time_original ||
+      pd.exif?.date ||
+      customDoc?.exif?.date_time_original ||
+      customDoc?.exif?.date ||
+      initDoc?.exif?.date_time_original ||
+      '';
 
     rows.push({
       order: bucket.order,
@@ -1427,6 +1431,7 @@ const exportPhotoNamesList = async () => {
       speciesHe: pd.species_he || '',
       speciesEn: pd.species_en || '',
       originalFilename,
+      captureDate,
       notes: notes.join(' | ')
     });
   }
@@ -1456,6 +1461,7 @@ const exportPhotoNamesList = async () => {
       speciesHe: p.species_he || p.ai?.species_hebrew || '',
       speciesEn: p.species_en || p.ai?.species_en || '',
       originalFilename,
+      captureDate: p.exif?.date_time_original || p.exif?.date || '',
       notes: ''
     });
   }
@@ -1476,6 +1482,7 @@ const exportPhotoNamesList = async () => {
     'מין (עברית)',
     'מין (אנגלית)',
     'שם קובץ מקורי',
+    'תאריך צילום (EXIF)',
     'הערות'
   ];
 
@@ -1490,6 +1497,7 @@ const exportPhotoNamesList = async () => {
       r.speciesHe,
       r.speciesEn,
       r.originalFilename,
+      r.captureDate,
       r.notes
     ].map(csvCell).join(','))
   ];
