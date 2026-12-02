@@ -24,7 +24,8 @@ import {
   updateSubGroup,
   deleteSubGroup,
   assignPhotoToGroup,
-  removePhotoFromGroup
+  removePhotoFromGroup,
+  recommendGroupWinner
 } from '../utils/curationService.js';
 import {
   getGeminiApiKey,
@@ -103,6 +104,47 @@ const activeComparisonText = ref('');
 
 // Lightbox preview inside curation
 const previewPhoto = ref(null);
+const previewList = ref([]);
+const previewLoadedSize = ref({ width: 0, height: 0 });
+
+const openPreview = (photoOrItem, list = null) => {
+  const photoData = photoOrItem?.photo_data ? photoOrItem.photo_data : photoOrItem;
+  if (!photoData) return;
+  previewLoadedSize.value = { width: 0, height: 0 };
+  previewPhoto.value = photoData;
+  if (Array.isArray(list) && list.length > 0) {
+    previewList.value = list;
+  } else {
+    previewList.value = filteredItems.value;
+  }
+};
+
+const closePreview = () => {
+  previewPhoto.value = null;
+  previewList.value = [];
+};
+
+const handlePreviewImgLoad = (e) => {
+  if (e?.target) {
+    previewLoadedSize.value = {
+      width: e.target.naturalWidth || 0,
+      height: e.target.naturalHeight || 0
+    };
+  }
+};
+
+const handlePreviewKeyDown = (e) => {
+  if (!previewPhoto.value) return;
+  if (e.key === 'Escape') {
+    closePreview();
+  } else if (e.key === 'ArrowLeft') {
+    e.preventDefault();
+    navigatePreview(1);
+  } else if (e.key === 'ArrowRight') {
+    e.preventDefault();
+    navigatePreview(-1);
+  }
+};
 
 const homeUrl = `${import.meta.env.BASE_URL.replace(/\/$/, '')}/`;
 
@@ -139,6 +181,9 @@ const attachFirestoreListeners = () => {
 };
 
 onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', handlePreviewKeyDown);
+  }
   unsubAuth = subscribeToAuth(async (user) => {
     currentUser.value = user;
     isOwner.value = isUserOwner(user);
@@ -155,6 +200,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('keydown', handlePreviewKeyDown);
+  }
   if (unsubAuth) unsubAuth();
   if (unsubItems) unsubItems();
   if (unsubGroups) unsubGroups();
@@ -238,6 +286,7 @@ const defaultExhibitionItems = computed(() => {
           humorous_description: p.humorous_description || p.ai?.humorous_description || '',
           humorous_description_en: p.humorous_description_en || p.ai?.humorous_description_en || '',
           exhibition_score: score,
+          dimensions: ov.dimensions || p.dimensions || {},
           exif: ov.exif || p.exif || {}
         },
         area: 'exhibition',
@@ -400,6 +449,91 @@ const getGroupPhotos = (groupId) => {
 const getGroupWinnerPhoto = (group) => {
   if (!group || !group.winner_id) return null;
   return effectiveCurationItems.value.find(i => (i.photo_id === group.winner_id || i.id === group.winner_id)) || null;
+};
+
+// Preview Lightbox Context (Live item, sub-group siblings, resolution & navigation)
+const activePreviewItem = computed(() => {
+  if (!previewPhoto.value) return null;
+  const pid = previewPhoto.value.id;
+  return effectiveCurationItems.value.find(i => i.photo_id === pid || i.id === pid) || null;
+});
+
+const activePreviewGroup = computed(() => {
+  const gid = activePreviewItem.value?.group_id;
+  if (!gid) return null;
+  return subGroups.value.find(g => g.id === gid) || null;
+});
+
+const activePreviewSiblings = computed(() => {
+  if (!activePreviewGroup.value) return [];
+  return getGroupPhotos(activePreviewGroup.value.id);
+});
+
+const activePreviewNavList = computed(() => {
+  if (activePreviewSiblings.value.length > 1) return activePreviewSiblings.value;
+  if (previewList.value.length > 0) return previewList.value;
+  return filteredItems.value;
+});
+
+const activePreviewIndex = computed(() => {
+  if (!previewPhoto.value) return -1;
+  const pid = previewPhoto.value.id;
+  return activePreviewNavList.value.findIndex(i => (i.photo_id === pid || i.id === pid || i.photo_data?.id === pid));
+});
+
+const navigatePreview = (delta) => {
+  const list = activePreviewNavList.value;
+  if (!list || list.length <= 1) return;
+  const cur = activePreviewIndex.value;
+  const nextIdx = cur === -1 ? 0 : (cur + delta + list.length) % list.length;
+  const nextItem = list[nextIdx];
+  if (nextItem) {
+    previewLoadedSize.value = { width: 0, height: 0 };
+    previewPhoto.value = nextItem.photo_data || nextItem;
+  }
+};
+
+const previewResolutionText = computed(() => {
+  const p = activePreviewItem.value?.photo_data || previewPhoto.value;
+  const w = p?.dimensions?.width || p?.width || previewLoadedSize.value.width || 0;
+  const h = p?.dimensions?.height || p?.height || previewLoadedSize.value.height || 0;
+  if (!w || !h) return '';
+  const mp = ((w * h) / 1000000).toFixed(1);
+  return `${w}×${h} (${mp}MP)`;
+});
+
+// Sub-group judge recommendations for winner
+const getPhotoRecommendations = (group, photoId) => {
+  if (!group || !group.winner_recommendations) return [];
+  return Object.entries(group.winner_recommendations)
+    .filter(([, rec]) => rec && rec.photo_id === photoId)
+    .map(([uid, rec]) => ({ uid, ...rec }));
+};
+
+const hasUserRecommended = (group, photoId) => {
+  if (!currentUser.value || !group?.winner_recommendations) return false;
+  return group.winner_recommendations[currentUser.value.uid]?.photo_id === photoId;
+};
+
+const handleRecommendWinner = async (group, photo) => {
+  let activeUser = currentUser.value;
+  if (!activeUser) {
+    try {
+      activeUser = await loginWithGoogle();
+      if (activeUser) currentUser.value = activeUser;
+    } catch (e) {
+      alert('כדי להמליץ על תמונה מנצחת יש להתחבר עם חשבון Google.');
+      return;
+    }
+    if (!activeUser) return;
+  }
+  const photoId = photo.photo_id || photo.id;
+  try {
+    await recommendGroupWinner(group.id, activeUser, photoId);
+  } catch (err) {
+    console.error('Recommend winner error:', err);
+    alert('שגיאה בשמירת ההמלצה: ' + (err.message || err));
+  }
 };
 
 // Sub-groups: Candidate pool is SHARED; confirmed 'sure' groups are filtered by activeArea (plus backup groups)
@@ -1251,7 +1385,7 @@ const handleExecuteImport = async () => {
             v-for="sItem in (activeArea === 'wall' ? sureBreakdown.exhItems : sureBreakdown.wallItems)"
             :key="'cross-' + sItem.id"
             type="button"
-            @click="previewPhoto = sItem.photo_data"
+            @click="openPreview(sItem, activeArea === 'wall' ? sureBreakdown.exhItems : sureBreakdown.wallItems)"
             class="flex items-center gap-2 px-2 py-1 rounded-xl bg-slate-950 border border-slate-800 hover:border-slate-600 text-[11px] text-slate-200 cursor-pointer transition"
             :title="sItem.photo_data?.title"
           >
@@ -1296,7 +1430,7 @@ const handleExecuteImport = async () => {
               column="sure"
               :isOwner="isOwner"
               :currentUser="currentUser"
-              @preview="previewPhoto = $event"
+              @preview="openPreview($event)"
               @open-decision="openDecisionModal"
               @select-winner="({ group, photo }) => handleSelectGroupWinner(group, photo)"
               @clear-winner="handleClearGroupWinner"
@@ -1342,7 +1476,7 @@ const handleExecuteImport = async () => {
               <!-- Image Preview -->
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
-                @click="previewPhoto = item.photo_data"
+                @click="openPreview(item, surePhotos)"
               >
                 <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
@@ -1556,7 +1690,7 @@ const handleExecuteImport = async () => {
               column="maybe"
               :isOwner="isOwner"
               :currentUser="currentUser"
-              @preview="previewPhoto = $event"
+              @preview="openPreview($event)"
               @open-decision="openDecisionModal"
               @select-winner="({ group, photo }) => handleSelectGroupWinner(group, photo)"
               @clear-winner="handleClearGroupWinner"
@@ -1587,7 +1721,7 @@ const handleExecuteImport = async () => {
 
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
-                @click="previewPhoto = item.photo_data"
+                @click="openPreview(item, maybePhotos)"
               >
                 <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
@@ -1730,7 +1864,7 @@ const handleExecuteImport = async () => {
               column="pool"
               :isOwner="isOwner"
               :currentUser="currentUser"
-              @preview="previewPhoto = $event"
+              @preview="openPreview($event)"
               @open-decision="openDecisionModal"
               @select-winner="({ group, photo }) => handleSelectGroupWinner(group, photo)"
               @clear-winner="handleClearGroupWinner"
@@ -1760,7 +1894,7 @@ const handleExecuteImport = async () => {
               </div>
               <div
                 class="relative aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
-                @click="previewPhoto = item.photo_data"
+                @click="openPreview(item, poolPhotos)"
               >
                 <img :src="item.photo_data?.thumbnail || item.photo_data?.display" class="w-full h-full object-contain group-hover:scale-105 transition duration-300" />
                 
@@ -1887,7 +2021,7 @@ const handleExecuteImport = async () => {
               column="rejected"
               :isOwner="isOwner"
               :currentUser="currentUser"
-              @preview="previewPhoto = $event"
+              @preview="openPreview($event)"
               @open-decision="openDecisionModal"
               @select-winner="({ group, photo }) => handleSelectGroupWinner(group, photo)"
               @clear-winner="handleClearGroupWinner"
@@ -1904,7 +2038,7 @@ const handleExecuteImport = async () => {
               :key="item.id"
               class="flex items-center gap-3 bg-slate-950/60 border border-slate-800/80 rounded-xl p-2"
             >
-              <img :src="item.photo_data?.thumbnail" class="w-12 h-12 rounded-lg object-cover cursor-pointer shrink-0 filter grayscale hover:grayscale-0 transition" @click="previewPhoto = item.photo_data" />
+              <img :src="item.photo_data?.thumbnail" class="w-12 h-12 rounded-lg object-cover cursor-pointer shrink-0 filter grayscale hover:grayscale-0 transition" @click="openPreview(item, rejectedPhotos)" />
               <div class="flex-1 min-w-0">
                 <h4 class="text-xs text-slate-300 truncate">{{ item.photo_data?.title }}</h4>
                 <p class="text-[10px] text-slate-500 truncate">{{ item.photo_data?.species_he }}</p>
@@ -2035,7 +2169,7 @@ const handleExecuteImport = async () => {
 
                 <div
                   class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer"
-                  @click="previewPhoto = photo.photo_data"
+                  @click="openPreview(photo, getGroupPhotos(group.id))"
                 >
                   <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-contain hover:scale-105 transition" />
                 </div>
@@ -2094,7 +2228,7 @@ const handleExecuteImport = async () => {
             :key="item.id"
             class="bg-slate-900 border border-slate-800 rounded-xl p-2.5 space-y-2 hover:border-slate-700 transition"
           >
-            <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer" @click="previewPhoto = item.photo_data">
+            <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950 cursor-pointer" @click="openPreview(item, poolItems)">
               <img :src="item.photo_data?.thumbnail" class="w-full h-full object-contain hover:scale-105 transition" />
             </div>
 
@@ -2327,7 +2461,7 @@ const handleExecuteImport = async () => {
               <!-- Media Preview -->
               <div
                 class="relative aspect-[3/2] rounded-xl overflow-hidden bg-slate-950 cursor-pointer"
-                @click="previewPhoto = photo.photo_data"
+                @click="openPreview(photo, getGroupPhotos(activeDecisionGroup.id))"
               >
                 <img :src="photo.photo_data?.thumbnail || photo.photo_data?.display" class="w-full h-full object-contain hover:scale-105 transition duration-300" />
                 <span class="absolute top-2 right-2 px-2 py-0.5 bg-slate-950/80 backdrop-blur-md rounded-full text-[10px] text-purple-300 border border-purple-500/40 font-bold">
@@ -2359,6 +2493,30 @@ const handleExecuteImport = async () => {
                 <button @click="handleVote(photo.id, 0)" class="p-1 rounded hover:bg-slate-800 cursor-pointer" :class="{ 'ring-1 ring-slate-400 bg-slate-700': currentUser && photo.votes?.[currentUser.uid]?.score === 0 }" title="🤔 מתלבט (0)">🤔</button>
                 <button @click="handleVote(photo.id, -1)" class="p-1 rounded hover:bg-slate-800 cursor-pointer" :class="{ 'ring-1 ring-rose-400 bg-rose-500/20': currentUser && photo.votes?.[currentUser.uid]?.score === -1 }" title="👎 פחות מתאים (-1)">👎</button>
                 <span class="text-[10px] text-slate-400 font-mono pr-1">({{ countVotes(photo.votes) }})</span>
+              </div>
+
+              <!-- Judge Recommendations Display + Recommend Button (for everyone) -->
+              <div class="space-y-1.5">
+                <div
+                  v-if="getPhotoRecommendations(activeDecisionGroup, photo.photo_id || photo.id).length > 0"
+                  class="px-2.5 py-1.5 rounded-lg bg-sky-950/50 border border-sky-500/30 text-[11px] text-sky-200 flex items-center gap-1.5 flex-wrap"
+                >
+                  <span>⭐ המלצת שופטים ({{ getPhotoRecommendations(activeDecisionGroup, photo.photo_id || photo.id).length }}):</span>
+                  <strong class="text-white">
+                    {{ getPhotoRecommendations(activeDecisionGroup, photo.photo_id || photo.id).map(r => r.user_name).join(', ') }}
+                  </strong>
+                </div>
+
+                <button
+                  type="button"
+                  @click="handleRecommendWinner(activeDecisionGroup, photo)"
+                  class="w-full py-1.5 rounded-xl text-xs font-bold transition cursor-pointer flex items-center justify-center gap-1.5 border"
+                  :class="hasUserRecommended(activeDecisionGroup, photo.photo_id || photo.id)
+                    ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+                    : 'bg-slate-900 hover:bg-sky-950/60 text-slate-300 hover:text-sky-200 border-slate-700'"
+                >
+                  <span>{{ hasUserRecommended(activeDecisionGroup, photo.photo_id || photo.id) ? '⭐ המלצת על תמונה זו כמנצחת ✓' : '⭐ המלץ על תמונה זו כמנצחת' }}</span>
+                </button>
               </div>
 
               <!-- Decision Selection Action (Owner only) -->
@@ -2617,24 +2775,259 @@ const handleExecuteImport = async () => {
     </div>
 
     <!-- ======================================================== -->
-    <!-- MODAL: SIMPLE PHOTO LIGHTBOX PREVIEW                     -->
+    <!-- MODAL: RICH PHOTO LIGHTBOX PREVIEW                       -->
     <!-- ======================================================== -->
     <div
       v-if="previewPhoto"
-      class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl"
-      @click="previewPhoto = null"
+      class="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/95 backdrop-blur-xl"
+      @click="closePreview"
     >
-      <div class="relative max-w-4xl w-full max-h-[90vh] flex flex-col items-center" @click.stop>
-        <button
-          @click="previewPhoto = null"
-          class="absolute -top-10 left-0 text-white text-lg hover:text-slate-300 cursor-pointer"
-        >
-          ✕ סגור
-        </button>
-        <img :src="previewPhoto.display || previewPhoto.thumbnail" class="max-h-[80vh] w-auto rounded-2xl shadow-2xl object-contain" />
-        <div class="mt-3 text-center">
-          <h4 class="text-base font-bold text-white">{{ previewPhoto.title }}</h4>
-          <p class="text-xs text-sky-400">{{ previewPhoto.species_he }} • {{ previewPhoto.exif?.camera_model }}</p>
+      <div
+        class="relative max-w-6xl w-full max-h-[95vh] flex flex-col bg-slate-950/90 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl"
+        @click.stop
+      >
+        <!-- Top Bar -->
+        <div class="flex items-center justify-between px-4 py-2.5 border-b border-slate-800/80 bg-slate-900/80 text-xs">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-bold text-white truncate text-sm">{{ previewPhoto.title }}</span>
+            <span v-if="previewPhoto.species_he" class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold shrink-0">
+              {{ previewPhoto.species_he }}
+            </span>
+            <span v-if="activePreviewNavList.length > 1 && activePreviewIndex !== -1" class="text-[11px] text-slate-400 font-mono shrink-0">
+              ({{ activePreviewIndex + 1 }} / {{ activePreviewNavList.length }})
+            </span>
+          </div>
+          <button
+            type="button"
+            @click="closePreview"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer font-semibold shrink-0"
+          >
+            ✕ סגור
+          </button>
+        </div>
+
+        <!-- Main Image Stage + Left/Right Navigation -->
+        <div class="relative flex-1 min-h-0 flex items-center justify-center bg-black/60 p-2 sm:p-4 overflow-hidden">
+          <!-- Previous (Right in RTL) -->
+          <button
+            v-if="activePreviewNavList.length > 1"
+            type="button"
+            @click.stop="navigatePreview(-1)"
+            class="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-white text-xl flex items-center justify-center shadow-lg cursor-pointer transition hover:scale-105"
+            title="תמונה קודמת (חץ ימינה)"
+          >
+            ›
+          </button>
+
+          <img
+            :src="previewPhoto.display || previewPhoto.thumbnail"
+            @load="handlePreviewImgLoad"
+            class="max-h-[52vh] sm:max-h-[58vh] w-auto max-w-full rounded-xl shadow-2xl object-contain"
+          />
+
+          <!-- Next (Left in RTL) -->
+          <button
+            v-if="activePreviewNavList.length > 1"
+            type="button"
+            @click.stop="navigatePreview(1)"
+            class="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-white text-xl flex items-center justify-center shadow-lg cursor-pointer transition hover:scale-105"
+            title="תמונה הבאה (חץ שמאלה)"
+          >
+            ‹
+          </button>
+        </div>
+
+        <!-- Bottom Details, Technical Specs, Voting & Selection Controls -->
+        <div class="border-t border-slate-800 bg-slate-900/95 p-3 sm:p-4 space-y-3 overflow-y-auto max-h-[34vh]">
+          <!-- Humorous Caption if present -->
+          <p v-if="previewPhoto.humorous_description" class="text-xs text-amber-200/90 italic text-center">
+            🎭 "{{ previewPhoto.humorous_description }}"
+          </p>
+
+          <!-- Technical Specs (EXIF + Resolution) -->
+          <div class="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
+            <span v-if="previewPhoto.exif?.camera_model" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+              📷 {{ previewPhoto.exif.camera_model }}
+            </span>
+            <span v-if="previewPhoto.exif?.lens_model" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-300">
+              🔭 {{ previewPhoto.exif.lens_model }}
+            </span>
+            <span v-if="previewPhoto.exif?.focal_length" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-sky-300 font-mono">
+              {{ previewPhoto.exif.focal_length }}
+            </span>
+            <span v-if="previewPhoto.exif?.aperture" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-emerald-300 font-mono">
+              {{ previewPhoto.exif.aperture }}
+            </span>
+            <span v-if="previewPhoto.exif?.shutter_speed || previewPhoto.exif?.shutterSpeed" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-amber-300 font-mono">
+              ⏱️ {{ previewPhoto.exif.shutter_speed || previewPhoto.exif.shutterSpeed }}
+            </span>
+            <span v-if="previewPhoto.exif?.iso" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-purple-300 font-mono">
+              ISO {{ previewPhoto.exif.iso }}
+            </span>
+            <span v-if="previewResolutionText" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-mono">
+              📐 {{ previewResolutionText }}
+            </span>
+          </div>
+
+          <!-- Voting & Owner Selection Actions -->
+          <div v-if="activePreviewItem" class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+            <!-- Voting Bar -->
+            <div class="flex items-center gap-1.5 bg-slate-950 p-1.5 rounded-xl border border-slate-800 text-xs">
+              <span class="text-[11px] text-slate-400 px-1">דירוג:</span>
+              <button
+                type="button"
+                @click="handleVote(activePreviewItem.id, 2)"
+                class="px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer transition"
+                :class="{ 'ring-1 ring-amber-400 bg-amber-500/20': currentUser && activePreviewItem.votes?.[currentUser.uid]?.score === 2 }"
+                title="🔥 חובה בתערוכה (+2)"
+              >🔥</button>
+              <button
+                type="button"
+                @click="handleVote(activePreviewItem.id, 1)"
+                class="px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer transition"
+                :class="{ 'ring-1 ring-emerald-400 bg-emerald-500/20': currentUser && activePreviewItem.votes?.[currentUser.uid]?.score === 1 }"
+                title="👍 מוצלחת מאוד (+1)"
+              >👍</button>
+              <button
+                type="button"
+                @click="handleVote(activePreviewItem.id, 0)"
+                class="px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer transition"
+                :class="{ 'ring-1 ring-slate-400 bg-slate-700': currentUser && activePreviewItem.votes?.[currentUser.uid]?.score === 0 }"
+                title="🤔 מתלבט (0)"
+              >🤔</button>
+              <button
+                type="button"
+                @click="handleVote(activePreviewItem.id, -1)"
+                class="px-2 py-1 rounded-lg hover:bg-slate-800 cursor-pointer transition"
+                :class="{ 'ring-1 ring-rose-400 bg-rose-500/20': currentUser && activePreviewItem.votes?.[currentUser.uid]?.score === -1 }"
+                title="👎 פחות מתאים (-1)"
+              >👎</button>
+              <button
+                type="button"
+                @click.stop="openVotersModal(activePreviewItem)"
+                class="px-2 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-[11px] font-mono text-amber-300 cursor-pointer"
+                title="פירוט מדרגים"
+              >
+                ציון: {{ calculateScore(activePreviewItem.votes) }} ({{ countVotes(activePreviewItem.votes) }}) 👥
+              </button>
+            </div>
+
+            <!-- Owner Placement Controls -->
+            <div v-if="isOwner" class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                @click="handleMoveStatus(activePreviewItem.id, 'sure')"
+                class="px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition border"
+                :class="activePreviewItem.status === 'sure' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border-amber-500/40'"
+              >
+                🌟 בטוחה
+              </button>
+              <button
+                type="button"
+                @click="handleMoveStatus(activePreviewItem.id, 'maybe')"
+                class="px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition border"
+                :class="activePreviewItem.status === 'maybe' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-sky-500/15 hover:bg-sky-500/30 text-sky-300 border-sky-500/40'"
+              >
+                🤔 אפשרית
+              </button>
+              <button
+                type="button"
+                @click="handleMoveStatus(activePreviewItem.id, 'pool')"
+                class="px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition border"
+                :class="activePreviewItem.status === 'pool' ? 'bg-slate-200 text-slate-950 border-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'"
+              >
+                📥 מאגר
+              </button>
+              <button
+                type="button"
+                @click="handleMoveStatus(activePreviewItem.id, 'rejected')"
+                class="px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition border"
+                :class="activePreviewItem.status === 'rejected' ? 'bg-rose-600 text-white border-rose-500' : 'bg-rose-950/50 hover:bg-rose-900/70 text-rose-300 border-rose-600/40'"
+              >
+                ❌ פסול
+              </button>
+              <button
+                v-if="activePreviewItem.status === 'sure'"
+                type="button"
+                @click="handleToggleBackup(activePreviewItem)"
+                class="px-2.5 py-1.5 rounded-xl font-bold cursor-pointer transition border"
+                :class="((activePreviewItem.area || 'exhibition') === 'exhibition' ? activePreviewItem.wall_backup : activePreviewItem.exhibition_backup)
+                  ? 'bg-amber-950 text-amber-300 border-amber-500/60'
+                  : 'bg-slate-900 text-slate-300 hover:text-amber-200 border-slate-700'"
+              >
+                {{ (activePreviewItem.area || 'exhibition') === 'exhibition'
+                  ? (activePreviewItem.wall_backup ? '✓ פוטנציאל לקיר' : '+ פוטנציאל לקיר')
+                  : (activePreviewItem.exhibition_backup ? '✓ פוטנציאל לתערוכה' : '+ פוטנציאל לתערוכה') }}
+              </button>
+              <button
+                type="button"
+                @click="handleRemoveFromCuration(activePreviewItem)"
+                class="px-2 py-1.5 rounded-xl bg-slate-900 hover:bg-rose-950 text-rose-400 border border-slate-800 cursor-pointer"
+                title="הסר מהתערוכה"
+              >
+                🗑️
+              </button>
+            </div>
+          </div>
+
+          <!-- Sub-Group Siblings & Winner Recommendations -->
+          <div v-if="activePreviewGroup && activePreviewSiblings.length > 0" class="pt-2 border-t border-purple-500/30 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="font-bold text-purple-300">⚔️ תת-קבוצה: {{ activePreviewGroup.name }} ({{ activePreviewSiblings.length }} תמונות)</span>
+                <span
+                  v-if="getPhotoRecommendations(activePreviewGroup, activePreviewItem?.id).length > 0"
+                  class="px-2 py-0.5 rounded-full bg-sky-950 text-sky-200 border border-sky-500/40 text-[11px]"
+                >
+                  ⭐ המלצות למנצחת: {{ getPhotoRecommendations(activePreviewGroup, activePreviewItem?.id).map(r => r.user_name).join(', ') }}
+                </span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  @click="handleRecommendWinner(activePreviewGroup, activePreviewItem)"
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer border transition"
+                  :class="hasUserRecommended(activePreviewGroup, activePreviewItem?.id)
+                    ? 'bg-sky-500/20 text-sky-200 border-sky-400/60'
+                    : 'bg-slate-950 hover:bg-sky-950 text-slate-300 border-slate-700'"
+                >
+                  {{ hasUserRecommended(activePreviewGroup, activePreviewItem?.id) ? '⭐ המלצת כמנצחת ✓' : '⭐ המלץ כמנצחת' }}
+                </button>
+                <button
+                  v-if="isOwner"
+                  type="button"
+                  @click="activePreviewGroup.winner_id === activePreviewItem?.id ? handleClearGroupWinner(activePreviewGroup) : handleSelectGroupWinner(activePreviewGroup, activePreviewItem)"
+                  class="px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition"
+                  :class="activePreviewGroup.winner_id === activePreviewItem?.id ? 'bg-amber-500 text-slate-950' : 'bg-purple-600 hover:bg-purple-500 text-white'"
+                >
+                  {{ activePreviewGroup.winner_id === activePreviewItem?.id ? '👑 מנצחת נבחרה (בטל)' : '🏆 בחר כמנצחת' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Sibling Thumbnails Strip -->
+            <div class="flex gap-2 overflow-x-auto pb-1">
+              <button
+                v-for="sib in activePreviewSiblings"
+                :key="'sib-' + sib.id"
+                type="button"
+                @click="openPreview(sib, activePreviewSiblings)"
+                class="relative w-24 shrink-0 rounded-xl overflow-hidden border-2 transition cursor-pointer bg-slate-950 p-1"
+                :class="sib.id === activePreviewItem?.id ? 'border-purple-400 ring-2 ring-purple-500/40' : 'border-slate-800 hover:border-slate-600 opacity-75 hover:opacity-100'"
+              >
+                <div class="aspect-[3/2] rounded-lg overflow-hidden bg-slate-950">
+                  <img :src="sib.photo_data?.thumbnail || sib.photo_data?.display" class="w-full h-full object-contain" />
+                </div>
+                <div class="flex items-center justify-between text-[9px] text-slate-300 mt-0.5 px-0.5">
+                  <span class="font-mono">{{ calculateScore(sib.votes) }}</span>
+                  <span v-if="activePreviewGroup.winner_id === sib.id" title="מנצחת">👑</span>
+                  <span v-else-if="getPhotoRecommendations(activePreviewGroup, sib.id).length > 0" class="text-sky-300" title="המלצות שופטים">
+                    ⭐{{ getPhotoRecommendations(activePreviewGroup, sib.id).length }}
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

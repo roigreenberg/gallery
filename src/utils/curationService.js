@@ -326,6 +326,37 @@ export const updateSubGroup = async (groupId, data) => {
   });
 };
 
+/**
+ * Toggle a judge/user recommendation for which photo should win a sub-group
+ * (Does NOT change winner_id — only the owner picks the official winner)
+ */
+export const recommendGroupWinner = async (groupId, user, photoId) => {
+  if (!db || !user) throw new Error('Must be logged in to recommend a winner');
+  const docRef = doc(db, 'curation_groups', groupId);
+  const snap = await getDoc(docRef);
+  if (!snap.exists()) return;
+
+  const existing = snap.data().winner_recommendations || {};
+  const currentRec = existing[user.uid];
+
+  if (currentRec && currentRec.photo_id === photoId) {
+    delete existing[user.uid];
+  } else {
+    existing[user.uid] = {
+      photo_id: photoId,
+      user_name: user.displayName || user.email?.split('@')[0] || 'מדרג',
+      user_email: user.email || '',
+      user_photo: user.photoURL || '',
+      timestamp: Date.now()
+    };
+  }
+
+  await updateDoc(docRef, {
+    winner_recommendations: existing,
+    updated_at: serverTimestamp()
+  });
+};
+
 export const deleteSubGroup = async (groupId) => {
   if (!db) return;
   await deleteDoc(doc(db, 'curation_groups', groupId));
