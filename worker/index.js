@@ -54,7 +54,7 @@ export default {
 
       const hintParts = [speciesHint?.species_he, speciesHint?.species_en, speciesHint?.species_la].filter(Boolean);
       const hintInstruction = hintParts.length > 0
-        ? `\n\nהנחיה מחייבת מהצלם: המין בתמונה זו הוא "${hintParts.join(' / ')}". חובה להתבסס אך ורק על זיהוי זה בכל השדות ואסור לנחש מין אחר.`
+        ? `\n\nהנחיה מחייבת מהצלם: המין בתמונה זו הוא "${hintParts.join(' / ')}". חובה להתבסס אך ורק על זיהוי זה בכל השדות — כולל תרגום ועדכון מדויק של species_hebrew, species_en, species_latin, הכותרות, התיאורים, הכיתוב ההומוריסטי והתגיות! אסור לנחש מין אחר.`
         : '';
 
       const prompt = `אתה בוט מומחה לצילום טבע, זואולוגיה ובוטניקה בישראל עבור גלריית הצילום של רועי גרינברג.

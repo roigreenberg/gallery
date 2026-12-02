@@ -218,7 +218,7 @@ const buildSpeciesHintText = (speciesHint) => {
   if (!speciesHint) return '';
   const parts = [speciesHint.species_he, speciesHint.species_en, speciesHint.species_la].filter(Boolean);
   if (parts.length === 0) return '';
-  return `\n\nחשוב מאוד — תיקון/זיהוי ודאי מהצלם: המין המצולם בתמונה הוא "${parts.join(' / ')}". חובה להשתמש בזיהוי המין הזה בכל השדות (כותרת, שם מין בעברית/אנגלית/לטינית, תיאור, כיתוב הומוריסטי ותגיות) ולא לנחש מין אחר!`;
+  return `\n\nחשוב מאוד — תיקון/זיהוי ודאי מהצלם: המין המצולם בתמונה הוא "${parts.join(' / ')}". חובה להשתמש בזיהוי המין הזה בכל השדות — כולל תרגום ועדכון מדויק של species_hebrew, species_en, species_latin, הכותרות, התיאור, הכיתוב ההומוריסטי והתגיות — ולא לנחש מין אחר!`;
 };
 
 /**

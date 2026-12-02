@@ -580,14 +580,23 @@ const handleRunAiMeta = async () => {
       throw new Error('חסימת CORS בגישה לתמונה ב-R2. יש להפעיל CORS Policy (GET) בדלי R2 ב-Cloudflare.');
     }
 
-    const speciesHint = {
-      species_he: editForm.value.species_he.trim(),
-      species_en: editForm.value.species_en.trim(),
-      species_la: editForm.value.species_la.trim()
-    };
     const userEditedSpeciesHe = editForm.value.species_he.trim() !== (props.photo.species_he || '').trim() && editForm.value.species_he.trim() !== '';
     const userEditedSpeciesEn = editForm.value.species_en.trim() !== (props.photo.species_en || '').trim() && editForm.value.species_en.trim() !== '';
     const userEditedSpeciesLa = editForm.value.species_la.trim() !== (props.photo.species_la || '').trim() && editForm.value.species_la.trim() !== '';
+
+    // Only send the species fields the user actually edited/provided — NEVER send stale old wrong names!
+    const hasAnySpeciesEdit = userEditedSpeciesHe || userEditedSpeciesEn || userEditedSpeciesLa;
+    const speciesHint = hasAnySpeciesEdit
+      ? {
+          species_he: userEditedSpeciesHe ? editForm.value.species_he.trim() : '',
+          species_en: userEditedSpeciesEn ? editForm.value.species_en.trim() : '',
+          species_la: userEditedSpeciesLa ? editForm.value.species_la.trim() : ''
+        }
+      : {
+          species_he: editForm.value.species_he.trim(),
+          species_en: editForm.value.species_en.trim(),
+          species_la: editForm.value.species_la.trim()
+        };
 
     const key = await getGeminiApiKey(currentUser.value);
     const aiData = await generatePhotoMetadataWithGemini(blob, props.photo.exif || {}, key, speciesHint);
