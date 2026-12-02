@@ -1343,6 +1343,7 @@ const exportPhotoNamesList = async () => {
       }
     } catch (err) {
       console.warn('Auto-recovery before CSV export failed:', err);
+      alert(`שחזור השמות האוטומטי נתקל בשגיאה: ${err.message || err}`);
     }
   }
 
@@ -1520,6 +1521,7 @@ const handleRecoverOriginalNames = async () => {
     alert(
       `שחזור שמות קבצים מקוריים הסתיים:\n` +
       `סה"כ תמונות שהועלו ישירות: ${res.totalCustom}\n` +
+      `לוגי EXIF שנמצאו במערכת: ${res.exifLogsCount}\n` +
       `שוחזרו כעת: ${res.recoveredCount}\n` +
       `כבר היו עם שם מקורי: ${res.alreadyHad}\n` +
       `לא נמצאה התאמה בלוגים: ${res.unmatchedCount}` +

@@ -766,13 +766,18 @@ export const recoverOriginalFilenamesFromLogs = async (user) => {
     return 0;
   };
 
-  // 1. Load all system_logs ordered chronologically
-  const logsSnap = await getDocs(query(collection(db, 'system_logs'), orderBy('created_at', 'asc')));
+  // 1. Load all system_logs and sort chronologically in JS
+  const logsSnap = await getDocs(collection(db, 'system_logs'));
+  const rawLogs = [];
+  logsSnap.forEach((d) => {
+    rawLogs.push(d.data() || {});
+  });
+  rawLogs.sort((a, b) => toMs(a.created_at) - toMs(b.created_at));
+
   const exifLogs = [];
   const saveTimeByPhotoId = new Map();
 
-  logsSnap.forEach((d) => {
-    const data = d.data() || {};
+  for (const data of rawLogs) {
     const msg = String(data.message || '');
     const tsMs = toMs(data.created_at);
 
@@ -799,7 +804,7 @@ export const recoverOriginalFilenamesFromLogs = async (user) => {
     } else if (data.category === 'firestore' && data.details?.photo_id) {
       saveTimeByPhotoId.set(data.details.photo_id, tsMs);
     }
-  });
+  }
 
   // 2. Load all custom_photos
   const customSnap = await getDocs(collection(db, 'custom_photos'));
@@ -896,6 +901,7 @@ export const recoverOriginalFilenamesFromLogs = async (user) => {
     alreadyHad,
     recoveredCount,
     unmatchedCount,
+    exifLogsCount: exifLogs.length,
     recoveredList
   };
 };
