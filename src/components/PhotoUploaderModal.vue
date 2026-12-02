@@ -344,7 +344,8 @@ const publishQueueItem = async (item) => {
 
     const record = {
       id: photoUniqueId,
-      filename: `${photoUniqueId}.jpg`,
+      filename: item.name || `${photoUniqueId}.jpg`,
+      original_filename: item.name || '',
       title: item.titleHe.trim() || 'תמונת טבע',
       title_en: item.titleEn.trim() || '',
       category: item.category,

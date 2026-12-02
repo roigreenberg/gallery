@@ -9,7 +9,7 @@ import {
   isUserOwner
 } from '../utils/firebase.js';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { subscribeToPhotoOverrides } from '../utils/uploaderService.js';
+import { subscribeToPhotoOverrides, recoverOriginalFilenamesFromLogs } from '../utils/uploaderService.js';
 import {
   subscribeToCurationItems,
   subscribeToSubGroups,
@@ -1331,6 +1331,7 @@ const exportPhotoNamesList = () => {
   };
 
   const groupsById = new Map(subGroups.value.map(g => [g.id, g]));
+  const customById = new Map((customPhotosList.value || []).map(p => [p.id, p]));
   const overrides = photoOverrides.value || {};
   const rows = [];
   const curationIdSet = new Set();
@@ -1377,6 +1378,7 @@ const exportPhotoNamesList = () => {
     }
 
     const pd = item.photo_data || {};
+    const customDoc = customById.get(pid);
     rows.push({
       order: bucket.order,
       section: bucket.section,
@@ -1386,6 +1388,7 @@ const exportPhotoNamesList = () => {
       titleEn: pd.title_en || '',
       speciesHe: pd.species_he || '',
       speciesEn: pd.species_en || '',
+      originalFilename: pd.original_filename || customDoc?.original_filename || pd.filename || customDoc?.filename || '',
       id: pid || '',
       notes: notes.join(' | ')
     });
@@ -1409,6 +1412,7 @@ const exportPhotoNamesList = () => {
       titleEn: p.title_en || p.ai?.title_en || '',
       speciesHe: p.species_he || p.ai?.species_hebrew || '',
       speciesEn: p.species_en || p.ai?.species_en || '',
+      originalFilename: p.original_filename || p.filename || '',
       id: pid,
       notes: ''
     });
@@ -1429,7 +1433,8 @@ const exportPhotoNamesList = () => {
     'שם התמונה (אנגלית)',
     'מין (עברית)',
     'מין (אנגלית)',
-    'מזהה / קובץ',
+    'שם קובץ מקורי',
+    'מזהה',
     'הערות'
   ];
 
@@ -1443,6 +1448,7 @@ const exportPhotoNamesList = () => {
       r.titleEn,
       r.speciesHe,
       r.speciesEn,
+      r.originalFilename,
       r.id,
       r.notes
     ].map(csvCell).join(','))
@@ -1458,6 +1464,34 @@ const exportPhotoNamesList = () => {
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+};
+
+// Recover original filenames from Firestore system_logs for already-uploaded custom_photos (Owner only)
+const isRecoveringNames = ref(false);
+const handleRecoverOriginalNames = async () => {
+  if (!isOwner.value || isRecoveringNames.value) return;
+  isRecoveringNames.value = true;
+  try {
+    const res = await recoverOriginalFilenamesFromLogs(currentUser.value);
+    const preview = res.recoveredList
+      .slice(0, 10)
+      .map(r => `• ${r.id} -> ${r.filename}`)
+      .join('\n');
+    const extra = res.recoveredList.length > 10 ? `\n...ועוד ${res.recoveredList.length - 10}` : '';
+    alert(
+      `שחזור שמות קבצים מקוריים הסתיים:\n` +
+      `סה"כ תמונות שהועלו ישירות: ${res.totalCustom}\n` +
+      `שוחזרו כעת: ${res.recoveredCount}\n` +
+      `כבר היו עם שם מקורי: ${res.alreadyHad}\n` +
+      `לא נמצאה התאמה בלוגים: ${res.unmatchedCount}` +
+      (preview ? `\n\nדוגמאות:\n${preview}${extra}` : '')
+    );
+  } catch (err) {
+    console.error('Recover original filenames error:', err);
+    alert(`שגיאה בשחזור שמות הקבצים: ${err.message || err}`);
+  } finally {
+    isRecoveringNames.value = false;
+  }
 };
 </script>
 
@@ -1594,6 +1628,19 @@ const exportPhotoNamesList = () => {
           >
             <span>📥</span>
             <span>הורד רשימת תמונות</span>
+          </button>
+
+          <!-- Recover Original Filenames from Logs (Owner only) -->
+          <button
+            v-if="isOwner"
+            type="button"
+            @click="handleRecoverOriginalNames"
+            :disabled="isRecoveringNames"
+            class="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+            title="שחזר שמות קבצים מקוריים מתוך לוגי המערכת עבור תמונות שהועלו ישירות לאתר"
+          >
+            <span>{{ isRecoveringNames ? '⏳' : '🔄' }}</span>
+            <span>{{ isRecoveringNames ? 'משחזר...' : 'שחזר שמות מקוריים' }}</span>
           </button>
 
           <!-- Gemini Key Config -->

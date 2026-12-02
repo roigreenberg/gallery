@@ -1,7 +1,7 @@
 // uploaderService.js - Client-Side Owner Photo Processing & Cloudflare R2 Upload Pipeline
 import exifr from 'exifr';
 import { auth, db, isUserOwner } from './firebase.js';
-import { collection, addDoc, doc, getDoc, setDoc, updateDoc, deleteDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { collection, addDoc, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, onSnapshot, query, orderBy, serverTimestamp } from 'firebase/firestore';
 import speciesRegistry from '../data/species_registry.json';
 import { logEvent, LOG_LEVELS } from './loggerService.js';
 
@@ -746,4 +746,156 @@ export const subscribeToPhotoOverrides = (callback) => {
   }, (err) => {
     console.warn('photo_overrides listener error:', err);
   });
+};
+
+/**
+ * Recover original filenames for previously uploaded `custom_photos` using `system_logs`
+ */
+export const recoverOriginalFilenamesFromLogs = async (user) => {
+  if (!db || !isUserOwner(user)) {
+    throw new Error('Only the owner can recover original filenames');
+  }
+
+  const toMs = (ts, fallbackId) => {
+    if (ts && typeof ts.toMillis === 'function') return ts.toMillis();
+    if (ts && typeof ts.seconds === 'number') return ts.seconds * 1000;
+    const m = String(fallbackId || '').match(/^photo_(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})_/);
+    if (m) {
+      return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+    }
+    return 0;
+  };
+
+  // 1. Load all system_logs ordered chronologically
+  const logsSnap = await getDocs(query(collection(db, 'system_logs'), orderBy('created_at', 'asc')));
+  const exifLogs = [];
+  const saveTimeByPhotoId = new Map();
+
+  logsSnap.forEach((d) => {
+    const data = d.data() || {};
+    const msg = String(data.message || '');
+    const tsMs = toMs(data.created_at);
+
+    if (data.category === 'exif') {
+      let filename = '';
+      const parsedMatch = msg.match(/^EXIF parsed successfully from (.+)$/);
+      const noExifMatch = msg.match(/^No EXIF metadata found in file: (.+)$/);
+      if (parsedMatch) filename = parsedMatch[1].trim();
+      else if (noExifMatch) filename = noExifMatch[1].trim();
+
+      if (filename) {
+        const det = data.details || {};
+        exifLogs.push({
+          filename,
+          tsMs,
+          camera: String(det.camera || ''),
+          lens: String(det.lens || ''),
+          aperture: String(det.aperture || ''),
+          shutter: String(det.shutter || ''),
+          iso: String(det.iso || ''),
+          used: false
+        });
+      }
+    } else if (data.category === 'firestore' && data.details?.photo_id) {
+      saveTimeByPhotoId.set(data.details.photo_id, tsMs);
+    }
+  });
+
+  // 2. Load all custom_photos
+  const customSnap = await getDocs(collection(db, 'custom_photos'));
+  const customDocs = [];
+  customSnap.forEach((d) => {
+    customDocs.push({ docId: d.id, data: d.data() || {} });
+  });
+
+  // Sort custom docs chronologically so earlier uploads claim earlier EXIF logs
+  customDocs.sort((a, b) => {
+    const ta = saveTimeByPhotoId.get(a.data.id) || toMs(a.data.created_at, a.data.id);
+    const tb = saveTimeByPhotoId.get(b.data.id) || toMs(b.data.created_at, b.data.id);
+    return ta - tb;
+  });
+
+  let alreadyHad = 0;
+  let recoveredCount = 0;
+  let unmatchedCount = 0;
+  const recoveredList = [];
+
+  for (const { docId, data } of customDocs) {
+    if (data.original_filename) {
+      alreadyHad++;
+      continue;
+    }
+
+    const photoTs = saveTimeByPhotoId.get(data.id) || toMs(data.created_at, data.id);
+    const ex = data.exif || {};
+    const pCam = String(ex.camera || ex.camera_model || '');
+    const pLens = String(ex.lens || ex.lens_model || '');
+    const pAp = String(ex.aperture || '');
+    const pSh = String(ex.shutter || ex.shutter_speed || '');
+    const pIso = String(ex.iso || '');
+
+    const MAX_WINDOW_MS = 30 * 60 * 1000;
+
+    // Pass 1: Match unused EXIF log with same EXIF fingerprint prior to save time
+    let bestIdx = -1;
+    let bestDiff = Infinity;
+    for (let i = 0; i < exifLogs.length; i++) {
+      const log = exifLogs[i];
+      if (log.used) continue;
+      if (photoTs && log.tsMs && (log.tsMs > photoTs + 5000 || photoTs - log.tsMs > MAX_WINDOW_MS)) continue;
+
+      const sameExif =
+        (log.camera || pCam) &&
+        log.camera === pCam &&
+        log.lens === pLens &&
+        log.aperture === pAp &&
+        log.shutter === pSh &&
+        log.iso === pIso;
+
+      if (sameExif) {
+        const diff = photoTs && log.tsMs ? Math.abs(photoTs - log.tsMs) : 0;
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestIdx = i;
+        }
+      }
+    }
+
+    // Pass 2: Fallback to closest preceding unused EXIF log within 10 minutes
+    if (bestIdx === -1 && photoTs) {
+      const FALLBACK_WINDOW_MS = 10 * 60 * 1000;
+      for (let i = 0; i < exifLogs.length; i++) {
+        const log = exifLogs[i];
+        if (log.used || !log.tsMs) continue;
+        if (log.tsMs <= photoTs + 5000 && photoTs - log.tsMs <= FALLBACK_WINDOW_MS) {
+          const diff = photoTs - log.tsMs;
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = i;
+          }
+        }
+      }
+    }
+
+    if (bestIdx !== -1) {
+      const matched = exifLogs[bestIdx];
+      matched.used = true;
+      await updateDoc(doc(db, 'custom_photos', docId), {
+        original_filename: matched.filename,
+        filename: matched.filename
+      });
+      recoveredCount++;
+      recoveredList.push({ id: data.id || docId, filename: matched.filename });
+    } else {
+      unmatchedCount++;
+    }
+  }
+
+  return {
+    totalCustom: customDocs.length,
+    alreadyHad,
+    recoveredCount,
+    unmatchedCount,
+    recoveredList
+  };
 };
