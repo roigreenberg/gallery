@@ -107,9 +107,168 @@ const previewPhoto = ref(null);
 const previewList = ref([]);
 const previewLoadedSize = ref({ width: 0, height: 0 });
 
+// High-res image-only Zoom, Pan, Pinch & Swipe state
+const previewZoom = ref(1);
+const previewPanX = ref(0);
+const previewPanY = ref(0);
+const isPreviewDragging = ref(false);
+const previewDragStartX = ref(0);
+const previewDragStartY = ref(0);
+const previewInitPanX = ref(0);
+const previewInitPanY = ref(0);
+const previewLastTap = ref(0);
+const isPreviewPinching = ref(false);
+const pinchStartDist = ref(0);
+const pinchStartZoom = ref(1);
+const swipeStartX = ref(0);
+const swipeStartY = ref(0);
+const swipeMoved = ref(false);
+
+const resetPreviewZoom = () => {
+  previewZoom.value = 1;
+  previewPanX.value = 0;
+  previewPanY.value = 0;
+  isPreviewDragging.value = false;
+  isPreviewPinching.value = false;
+};
+
+const setPreviewZoom = (nextScale) => {
+  const clamped = Math.min(4, Math.max(1, Number(nextScale)));
+  previewZoom.value = clamped;
+  if (clamped <= 1.02) {
+    previewZoom.value = 1;
+    previewPanX.value = 0;
+    previewPanY.value = 0;
+  }
+};
+
+const togglePreviewZoom = () => {
+  if (previewZoom.value > 1.05) {
+    resetPreviewZoom();
+  } else {
+    previewZoom.value = 2.5;
+    previewPanX.value = 0;
+    previewPanY.value = 0;
+  }
+};
+
+const getTouchDistance = (t1, t2) => {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+};
+
+const handleStageTouchStart = (e) => {
+  if (e.touches && e.touches.length === 2) {
+    isPreviewPinching.value = true;
+    isPreviewDragging.value = false;
+    pinchStartDist.value = getTouchDistance(e.touches[0], e.touches[1]);
+    pinchStartZoom.value = previewZoom.value;
+    if (e.cancelable) e.preventDefault();
+    return;
+  }
+  if (e.touches && e.touches.length === 1) {
+    const t = e.touches[0];
+    // Double-tap on image to toggle zoom
+    const now = Date.now();
+    if (now - previewLastTap.value < 280) {
+      togglePreviewZoom();
+      previewLastTap.value = 0;
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+    previewLastTap.value = now;
+
+    swipeStartX.value = t.screenX;
+    swipeStartY.value = t.screenY;
+    swipeMoved.value = false;
+
+    if (previewZoom.value > 1.05) {
+      isPreviewDragging.value = true;
+      previewDragStartX.value = t.clientX;
+      previewDragStartY.value = t.clientY;
+      previewInitPanX.value = previewPanX.value;
+      previewInitPanY.value = previewPanY.value;
+    }
+  }
+};
+
+const handleStageTouchMove = (e) => {
+  if (e.touches && e.touches.length === 2 && isPreviewPinching.value) {
+    if (e.cancelable) e.preventDefault();
+    const dist = getTouchDistance(e.touches[0], e.touches[1]);
+    if (pinchStartDist.value > 0) {
+      setPreviewZoom(pinchStartZoom.value * (dist / pinchStartDist.value));
+    }
+    return;
+  }
+
+  if (e.touches && e.touches.length === 1) {
+    const t = e.touches[0];
+    swipeMoved.value = true;
+    if (previewZoom.value > 1.05 && isPreviewDragging.value) {
+      if (e.cancelable) e.preventDefault();
+      previewPanX.value = previewInitPanX.value + (t.clientX - previewDragStartX.value);
+      previewPanY.value = previewInitPanY.value + (t.clientY - previewDragStartY.value);
+    }
+  }
+};
+
+const handleStageTouchEnd = (e) => {
+  if (isPreviewPinching.value) {
+    if (!e.touches || e.touches.length < 2) {
+      isPreviewPinching.value = false;
+    }
+    return;
+  }
+
+  isPreviewDragging.value = false;
+
+  // NEVER swipe to next/prev photo if zoomed in!
+  if (previewZoom.value > 1.05) return;
+
+  if (e.changedTouches && e.changedTouches.length > 0) {
+    const diffX = e.changedTouches[0].screenX - swipeStartX.value;
+    const diffY = e.changedTouches[0].screenY - swipeStartY.value;
+    if (Math.abs(diffX) > Math.abs(diffY) && Math.abs(diffX) > 40) {
+      if (diffX > 0) {
+        navigatePreview(-1);
+      } else {
+        navigatePreview(1);
+      }
+    }
+  }
+};
+
+const handleStageWheel = (e) => {
+  const delta = e.deltaY < 0 ? 0.35 : -0.35;
+  setPreviewZoom(previewZoom.value + delta);
+};
+
+const handleStageMouseDown = (e) => {
+  if (previewZoom.value > 1.05) {
+    isPreviewDragging.value = true;
+    previewDragStartX.value = e.clientX;
+    previewDragStartY.value = e.clientY;
+    previewInitPanX.value = previewPanX.value;
+    previewInitPanY.value = previewPanY.value;
+    e.preventDefault();
+  }
+};
+
+const handleStageMouseMove = (e) => {
+  if (previewZoom.value > 1.05 && isPreviewDragging.value) {
+    previewPanX.value = previewInitPanX.value + (e.clientX - previewDragStartX.value);
+    previewPanY.value = previewInitPanY.value + (e.clientY - previewDragStartY.value);
+  }
+};
+
+const handleStageMouseUp = () => {
+  isPreviewDragging.value = false;
+};
+
 const openPreview = (photoOrItem, list = null) => {
   const photoData = photoOrItem?.photo_data ? photoOrItem.photo_data : photoOrItem;
   if (!photoData) return;
+  resetPreviewZoom();
   previewLoadedSize.value = { width: 0, height: 0 };
   previewPhoto.value = photoData;
   if (Array.isArray(list) && list.length > 0) {
@@ -120,6 +279,7 @@ const openPreview = (photoOrItem, list = null) => {
 };
 
 const closePreview = () => {
+  resetPreviewZoom();
   previewPhoto.value = null;
   previewList.value = [];
 };
@@ -136,13 +296,21 @@ const handlePreviewImgLoad = (e) => {
 const handlePreviewKeyDown = (e) => {
   if (!previewPhoto.value) return;
   if (e.key === 'Escape') {
-    closePreview();
+    if (previewZoom.value > 1.05) {
+      resetPreviewZoom();
+    } else {
+      closePreview();
+    }
   } else if (e.key === 'ArrowLeft') {
-    e.preventDefault();
-    navigatePreview(1);
+    if (previewZoom.value <= 1.05) {
+      e.preventDefault();
+      navigatePreview(1);
+    }
   } else if (e.key === 'ArrowRight') {
-    e.preventDefault();
-    navigatePreview(-1);
+    if (previewZoom.value <= 1.05) {
+      e.preventDefault();
+      navigatePreview(-1);
+    }
   }
 };
 
@@ -488,6 +656,7 @@ const navigatePreview = (delta) => {
   const nextIdx = cur === -1 ? 0 : (cur + delta + list.length) % list.length;
   const nextItem = list[nextIdx];
   if (nextItem) {
+    resetPreviewZoom();
     previewLoadedSize.value = { width: 0, height: 0 };
     previewPhoto.value = nextItem.photo_data || nextItem;
   }
@@ -2787,7 +2956,7 @@ const handleExecuteImport = async () => {
         @click.stop
       >
         <!-- Top Bar -->
-        <div class="flex items-center justify-between px-4 py-2.5 border-b border-slate-800/80 bg-slate-900/80 text-xs">
+        <div class="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-800/80 bg-slate-900/80 text-xs">
           <div class="flex items-center gap-2 min-w-0">
             <span class="font-bold text-white truncate text-sm">{{ previewPhoto.title }}</span>
             <span v-if="previewPhoto.species_he" class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold shrink-0">
@@ -2797,24 +2966,76 @@ const handleExecuteImport = async () => {
               ({{ activePreviewIndex + 1 }} / {{ activePreviewNavList.length }})
             </span>
           </div>
-          <button
-            type="button"
-            @click="closePreview"
-            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer font-semibold shrink-0"
-          >
-            ✕ סגור
-          </button>
+
+          <div class="flex items-center gap-1.5 shrink-0">
+            <!-- Image-only High-Res Zoom Controls -->
+            <div class="flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[11px]">
+              <button
+                type="button"
+                @click="setPreviewZoom(previewZoom - 0.5)"
+                :disabled="previewZoom <= 1"
+                class="px-2 py-0.5 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer font-bold"
+                title="הקטן"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                @click="togglePreviewZoom"
+                class="px-2 py-0.5 font-mono font-bold cursor-pointer"
+                :class="previewZoom > 1.05 ? 'text-sky-400' : 'text-slate-300 hover:text-white'"
+                title="לחץ להגדלה / איפוס זום"
+              >
+                🔍 {{ previewZoom.toFixed(1) }}x
+              </button>
+              <button
+                type="button"
+                @click="setPreviewZoom(previewZoom + 0.5)"
+                :disabled="previewZoom >= 4"
+                class="px-2 py-0.5 text-slate-300 hover:text-white disabled:opacity-35 cursor-pointer font-bold"
+                title="הגדל תמונה"
+              >
+                +
+              </button>
+            </div>
+            <button
+              v-if="previewZoom > 1.05"
+              type="button"
+              @click="resetPreviewZoom"
+              class="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 text-[11px] font-bold cursor-pointer"
+            >
+              אפס זום
+            </button>
+            <button
+              type="button"
+              @click="closePreview"
+              class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white cursor-pointer font-semibold shrink-0"
+            >
+              ✕ סגור
+            </button>
+          </div>
         </div>
 
-        <!-- Main Image Stage + Left/Right Navigation -->
-        <div class="relative flex-1 min-h-0 flex items-center justify-center bg-black/60 p-2 sm:p-4 overflow-hidden">
+        <!-- Main Image Stage + High-Res Zoom/Pan/Pinch + Left/Right Navigation -->
+        <div
+          class="relative flex-1 min-h-[42vh] flex items-center justify-center bg-black/70 p-2 sm:p-4 overflow-hidden touch-none select-none"
+          @touchstart="handleStageTouchStart"
+          @touchmove="handleStageTouchMove"
+          @touchend="handleStageTouchEnd"
+          @wheel.prevent="handleStageWheel"
+          @mousedown="handleStageMouseDown"
+          @mousemove="handleStageMouseMove"
+          @mouseup="handleStageMouseUp"
+          @mouseleave="handleStageMouseUp"
+          @dblclick="togglePreviewZoom"
+        >
           <!-- Previous (Right in RTL) -->
           <button
-            v-if="activePreviewNavList.length > 1"
+            v-if="activePreviewNavList.length > 1 && previewZoom <= 1.05"
             type="button"
             @click.stop="navigatePreview(-1)"
             class="absolute right-2 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-white text-xl flex items-center justify-center shadow-lg cursor-pointer transition hover:scale-105"
-            title="תמונה קודמת (חץ ימינה)"
+            title="תמונה קודמת (חץ ימינה / החלקה)"
           >
             ›
           </button>
@@ -2822,19 +3043,32 @@ const handleExecuteImport = async () => {
           <img
             :src="previewPhoto.display || previewPhoto.thumbnail"
             @load="handlePreviewImgLoad"
-            class="max-h-[52vh] sm:max-h-[58vh] w-auto max-w-full rounded-xl shadow-2xl object-contain"
+            draggable="false"
+            class="max-h-[52vh] sm:max-h-[58vh] w-auto max-w-full rounded-xl shadow-2xl object-contain transition-transform duration-100 will-change-transform"
+            :class="previewZoom > 1.05 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'"
+            :style="{
+              transform: `translate3d(${previewPanX}px, ${previewPanY}px, 0) scale(${previewZoom})`
+            }"
           />
 
           <!-- Next (Left in RTL) -->
           <button
-            v-if="activePreviewNavList.length > 1"
+            v-if="activePreviewNavList.length > 1 && previewZoom <= 1.05"
             type="button"
             @click.stop="navigatePreview(1)"
             class="absolute left-2 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-slate-900/85 hover:bg-slate-800 border border-slate-700 text-white text-xl flex items-center justify-center shadow-lg cursor-pointer transition hover:scale-105"
-            title="תמונה הבאה (חץ שמאלה)"
+            title="תמונה הבאה (חץ שמאלה / החלקה)"
           >
             ‹
           </button>
+
+          <!-- Floating Zoom Hint when Zoomed -->
+          <div
+            v-if="previewZoom > 1.05"
+            class="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 px-3 py-1 rounded-full bg-slate-900/90 border border-sky-500/40 text-[11px] text-sky-200 shadow-lg pointer-events-none"
+          >
+            זום {{ previewZoom.toFixed(1) }}x • גרור להזזה בתוך התמונה • הקש פעמיים לאיפוס
+          </div>
         </div>
 
         <!-- Bottom Details, Technical Specs, Voting & Selection Controls -->

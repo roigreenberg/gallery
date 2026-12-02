@@ -246,10 +246,19 @@ const toggleZoom = () => {
   }
 };
 
-// Double-tap and pan handling on image
+// Double-tap, 2-finger pinch-to-zoom, and pan handling on image
+const pinchStartDist = ref(0);
+const pinchStartScale = ref(1);
+
+const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+
 const handleImageTouchStart = (e) => {
-  if (e.touches && e.touches.length > 1) {
+  if (e.touches && e.touches.length === 2) {
     isMultiTouch.value = true;
+    isDragging.value = false;
+    pinchStartDist.value = getTouchDist(e.touches[0], e.touches[1]);
+    pinchStartScale.value = zoomScale.value;
+    if (e.cancelable) e.preventDefault();
     return;
   }
 
@@ -272,8 +281,19 @@ const handleImageTouchStart = (e) => {
 };
 
 const handleImageTouchMove = (e) => {
-  if (e.touches && e.touches.length > 1) {
+  if (e.touches && e.touches.length === 2) {
     isMultiTouch.value = true;
+    if (e.cancelable) e.preventDefault();
+    const dist = getTouchDist(e.touches[0], e.touches[1]);
+    if (pinchStartDist.value > 0) {
+      const next = Math.min(4, Math.max(1, pinchStartScale.value * (dist / pinchStartDist.value)));
+      zoomScale.value = next;
+      if (next <= 1.02) {
+        zoomScale.value = 1;
+        panX.value = 0;
+        panY.value = 0;
+      }
+    }
     return;
   }
 
@@ -745,7 +765,7 @@ onUnmounted(() => {
       <div class="relative flex-1 min-h-0 min-w-0 flex flex-col lg:flex-row overflow-hidden">
         
         <!-- Large Image Stage -->
-        <div class="relative flex-1 min-h-0 min-w-0 w-full h-full flex items-center justify-center p-2 sm:p-4 lg:p-6 overflow-hidden">
+        <div class="relative flex-1 min-h-0 min-w-0 w-full h-full flex items-center justify-center p-2 sm:p-4 lg:p-6 overflow-hidden touch-none select-none">
           
           <!-- Floating Zoom Reset Bar when zoomed in -->
           <div
