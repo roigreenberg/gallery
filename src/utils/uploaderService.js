@@ -831,10 +831,10 @@ export const recoverOriginalFilenamesFromLogs = async (user) => {
     const pCam = String(ex.camera || ex.camera_model || '');
     const pLens = String(ex.lens || ex.lens_model || '');
     const pAp = String(ex.aperture || '');
-    const pSh = String(ex.shutter || ex.shutter_speed || '');
+    const pSh = String(ex.shutter || ex.shutter_speed || ex.shutterSpeed || '');
     const pIso = String(ex.iso || '');
 
-    const MAX_WINDOW_MS = 30 * 60 * 1000;
+    const MAX_WINDOW_MS = 24 * 60 * 60 * 1000;
 
     // Pass 1: Match unused EXIF log with same EXIF fingerprint prior to save time
     let bestIdx = -1;
@@ -861,9 +861,9 @@ export const recoverOriginalFilenamesFromLogs = async (user) => {
       }
     }
 
-    // Pass 2: Fallback to closest preceding unused EXIF log within 10 minutes
+    // Pass 2: Fallback to closest preceding unused EXIF log within 60 minutes
     if (bestIdx === -1 && photoTs) {
-      const FALLBACK_WINDOW_MS = 10 * 60 * 1000;
+      const FALLBACK_WINDOW_MS = 60 * 60 * 1000;
       for (let i = 0; i < exifLogs.length; i++) {
         const log = exifLogs[i];
         if (log.used || !log.tsMs) continue;

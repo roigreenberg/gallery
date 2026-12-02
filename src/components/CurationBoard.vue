@@ -1322,8 +1322,29 @@ const handleExecuteImport = async () => {
 };
 
 // Export full list of photo names grouped by their location (Owner only)
-const exportPhotoNamesList = () => {
+const exportPhotoNamesList = async () => {
   if (!isOwner.value) return;
+
+  const isGeneratedPhotoId = (val) => /^photo_\d+_/i.test(String(val || '').trim());
+  const cleanOriginalName = (val) => {
+    const str = String(val || '').trim();
+    return (!str || isGeneratedPhotoId(str)) ? '' : str;
+  };
+
+  // Auto-recover any missing original filenames from system_logs before exporting
+  const recoveredMap = new Map();
+  if ((customPhotosList.value || []).some(p => !p.original_filename)) {
+    try {
+      const res = await recoverOriginalFilenamesFromLogs(currentUser.value);
+      for (const item of (res?.recoveredList || [])) {
+        if (item?.id && item?.filename) {
+          recoveredMap.set(item.id, item.filename);
+        }
+      }
+    } catch (err) {
+      console.warn('Auto-recovery before CSV export failed:', err);
+    }
+  }
 
   const csvCell = (val) => {
     const str = String(val ?? '').replace(/\r?\n/g, ' ');
@@ -1379,17 +1400,24 @@ const exportPhotoNamesList = () => {
 
     const pd = item.photo_data || {};
     const customDoc = customById.get(pid);
+    const originalFilename =
+      cleanOriginalName(recoveredMap.get(pid)) ||
+      cleanOriginalName(pd.original_filename) ||
+      cleanOriginalName(customDoc?.original_filename) ||
+      cleanOriginalName(pd.filename) ||
+      cleanOriginalName(customDoc?.filename) ||
+      (isGeneratedPhotoId(pid) ? '' : pid);
+
     rows.push({
       order: bucket.order,
       section: bucket.section,
       statusLabel: bucket.statusLabel,
       groupLabel,
-      titleHe: pd.title || '',
+      titleHe: cleanOriginalName(pd.title) || originalFilename,
       titleEn: pd.title_en || '',
       speciesHe: pd.species_he || '',
       speciesEn: pd.species_en || '',
-      originalFilename: pd.original_filename || customDoc?.original_filename || pd.filename || customDoc?.filename || '',
-      id: pid || '',
+      originalFilename,
       notes: notes.join(' | ')
     });
   }
@@ -1403,17 +1431,22 @@ const exportPhotoNamesList = () => {
     gallerySeen.add(pid);
     if (curationIdSet.has(pid)) continue;
 
+    const originalFilename =
+      cleanOriginalName(recoveredMap.get(pid)) ||
+      cleanOriginalName(p.original_filename) ||
+      cleanOriginalName(p.filename) ||
+      (isGeneratedPhotoId(pid) ? '' : pid);
+
     rows.push({
       order: 6,
       section: 'גלריה ראשית',
       statusLabel: 'בגלריה בלבד (לא באוצרות)',
       groupLabel: '',
-      titleHe: p.title || p.ai?.title || p.filename || '',
+      titleHe: cleanOriginalName(p.title) || cleanOriginalName(p.ai?.title) || originalFilename,
       titleEn: p.title_en || p.ai?.title_en || '',
       speciesHe: p.species_he || p.ai?.species_hebrew || '',
       speciesEn: p.species_en || p.ai?.species_en || '',
-      originalFilename: p.original_filename || p.filename || '',
-      id: pid,
+      originalFilename,
       notes: ''
     });
   }
@@ -1422,7 +1455,7 @@ const exportPhotoNamesList = () => {
     if (a.order !== b.order) return a.order - b.order;
     const gCmp = a.groupLabel.localeCompare(b.groupLabel, 'he');
     if (gCmp !== 0) return gCmp;
-    return (a.titleHe || a.titleEn || a.id).localeCompare(b.titleHe || b.titleEn || b.id, 'he');
+    return (a.titleHe || a.titleEn || a.originalFilename).localeCompare(b.titleHe || b.titleEn || b.originalFilename, 'he');
   });
 
   const headers = [
@@ -1434,7 +1467,6 @@ const exportPhotoNamesList = () => {
     'מין (עברית)',
     'מין (אנגלית)',
     'שם קובץ מקורי',
-    'מזהה',
     'הערות'
   ];
 
@@ -1449,7 +1481,6 @@ const exportPhotoNamesList = () => {
       r.speciesHe,
       r.speciesEn,
       r.originalFilename,
-      r.id,
       r.notes
     ].map(csvCell).join(','))
   ];
