@@ -85,6 +85,13 @@ export const extractExifFromFile = async (file) => {
       iso: isoStr
     });
 
+    const embeddedFilename = String(
+      rawExif.PreservedFileName ||
+      rawExif.OriginalRawFileName ||
+      rawExif.DocumentName ||
+      ''
+    ).trim();
+
     return {
       camera: cameraStr,
       camera_model: cameraStr,
@@ -97,7 +104,8 @@ export const extractExifFromFile = async (file) => {
       shutter_speed: shutterStr,
       iso: isoStr,
       date: dateStr || new Date().toLocaleDateString('he-IL'),
-      date_time_original: rawDateStr
+      date_time_original: rawDateStr,
+      embedded_filename: embeddedFilename
     };
   } catch (err) {
     console.warn('EXIF extraction failed, using fallback:', err);
@@ -113,7 +121,8 @@ export const extractExifFromFile = async (file) => {
       shutter_speed: '',
       iso: '',
       date: new Date().toLocaleDateString('he-IL'),
-      date_time_original: ''
+      date_time_original: '',
+      embedded_filename: ''
     };
   }
 };

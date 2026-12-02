@@ -107,7 +107,9 @@ onUnmounted(() => {
 
 // File Selection (Single or Multiple)
 const handleFilesSelect = async (e) => {
-  const files = Array.from(e.target.files || []);
+  const files = Array.from(e.target.files || []).filter(
+    (f) => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name || '')
+  );
   if (!files.length) return;
 
   errorMessage.value = '';
@@ -181,6 +183,11 @@ const processQueue = async () => {
       // 1. Extract EXIF
       const exifData = await extractExifFromFile(item.file);
       item.exif = exifData;
+
+      const isMobileAnonymizedName = /^\d{5,}\.(png|jpe?g|webp|heic|heif)$/i.test(item.name || '');
+      if (exifData?.embedded_filename && (isMobileAnonymizedName || !item.name)) {
+        item.name = exifData.embedded_filename;
+      }
 
       // 2. Resize to WebP (Display 2048px & Thumb 600px)
       item.statusText = 'ממיר ל-WebP ברזולוציה גבוהה...';
@@ -526,7 +533,7 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
         <!-- File Picker / Drop Zone (Always available to add more files) -->
         <div
           v-if="uploadQueue.length === 0"
-          class="border-2 border-dashed border-slate-700 hover:border-sky-500 rounded-2xl p-8 text-center cursor-pointer transition bg-slate-950/40"
+          class="border-2 border-dashed border-slate-700 hover:border-sky-500 rounded-2xl p-8 text-center transition bg-slate-950/40 space-y-4"
         >
           <label class="cursor-pointer space-y-2 block">
             <span class="text-4xl block">📤</span>
@@ -541,6 +548,13 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
               @change="handleFilesSelect"
             />
           </label>
+          <div class="pt-1 flex justify-center">
+            <label class="px-4 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 text-xs font-semibold cursor-pointer transition inline-flex items-center gap-2">
+              <span>📁</span>
+              <span>בחר מתיקיית קבצים (שומר שם מקורי בטלפון)</span>
+              <input type="file" accept="*/*" multiple class="hidden" @change="handleFilesSelect" />
+            </label>
+          </div>
         </div>
 
         <!-- Queue Processing Progress -->
@@ -573,6 +587,11 @@ const publishedCount = computed(() => uploadQueue.value.filter(i => i.status ===
                 <span>➕</span>
                 <span>הוסף עוד</span>
                 <input type="file" accept="image/jpeg,image/png,image/webp" multiple class="hidden" @change="handleFilesSelect" />
+              </label>
+              <label class="px-3 py-1.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/40 text-amber-200 text-xs font-medium cursor-pointer transition flex items-center gap-1.5" title="מומלץ בטלפון לשמירת שם הקובץ המקורי">
+                <span>📁</span>
+                <span class="hidden sm:inline">מקבצים</span>
+                <input type="file" accept="*/*" multiple class="hidden" @change="handleFilesSelect" />
               </label>
 
               <!-- Publish All button -->
