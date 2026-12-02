@@ -53,6 +53,7 @@ const curationItems = ref([]);
 const subGroups = ref([]);
 const photoOverrides = ref({});
 const customPhotoIds = ref(new Set());
+const customPhotosList = ref([]);
 const customPhotosLoaded = ref(false);
 let unsubItems = null;
 let unsubGroups = null;
@@ -337,12 +338,15 @@ const attachFirestoreListeners = () => {
   if (db) {
     unsubCustom = onSnapshot(collection(db, 'custom_photos'), (snap) => {
       const ids = new Set();
+      const list = [];
       snap.forEach(d => {
         ids.add(d.id);
         const data = d.data();
         if (data?.id) ids.add(data.id);
+        list.push({ ...data, id: data?.id || d.id });
       });
       customPhotoIds.value = ids;
+      customPhotosList.value = list;
       customPhotosLoaded.value = true;
     }, (err) => console.warn('custom_photos listener in curation:', err));
   }
@@ -1316,6 +1320,145 @@ const handleExecuteImport = async () => {
     isImporting.value = false;
   }
 };
+
+// Export full list of photo names grouped by their location (Owner only)
+const exportPhotoNamesList = () => {
+  if (!isOwner.value) return;
+
+  const csvCell = (val) => {
+    const str = String(val ?? '').replace(/\r?\n/g, ' ');
+    return `"${str.replace(/"/g, '""')}"`;
+  };
+
+  const groupsById = new Map(subGroups.value.map(g => [g.id, g]));
+  const overrides = photoOverrides.value || {};
+  const rows = [];
+  const curationIdSet = new Set();
+
+  const getBucketMeta = (status, area) => {
+    if (status === 'sure' && area === 'wall') {
+      return { order: 2, section: 'קיר תמונות', statusLabel: 'בטוח' };
+    }
+    if (status === 'sure') {
+      return { order: 1, section: 'תערוכה ראשית', statusLabel: 'בטוח' };
+    }
+    if (status === 'maybe') {
+      return { order: 3, section: 'מועמדות משותפות', statusLabel: 'אולי / מתלבט' };
+    }
+    if (status === 'rejected') {
+      return { order: 5, section: 'מועמדות משותפות', statusLabel: 'לא נבחרו / נפסלו' };
+    }
+    return { order: 4, section: 'מועמדות משותפות', statusLabel: 'מאגר מועמדות' };
+  };
+
+  for (const item of effectiveCurationItems.value) {
+    const pid = item.photo_id || item.id;
+    if (pid) curationIdSet.add(pid);
+    if (item.id) curationIdSet.add(item.id);
+    if (item.photo_data?.id) curationIdSet.add(item.photo_data.id);
+
+    const group = item.group_id ? groupsById.get(item.group_id) : null;
+    const status = group ? (group.status || 'maybe') : (item.status || 'pool');
+    const area = group ? (group.area || 'exhibition') : (item.area || 'exhibition');
+    const bucket = getBucketMeta(status, area);
+
+    let groupLabel = '';
+    if (group) {
+      const isWinner = group.winner_id && (group.winner_id === item.id || group.winner_id === pid);
+      groupLabel = `${group.name || 'תת-קבוצה'} (${isWinner ? 'זוכה' : 'מועמדת בקבוצה'})`;
+    }
+
+    const notes = [];
+    if (status === 'sure' && area === 'exhibition' && (group?.wall_backup || item.wall_backup)) {
+      notes.push('פוטנציאל גם לקיר תמונות');
+    }
+    if (status === 'sure' && area === 'wall' && (group?.exhibition_backup || item.exhibition_backup)) {
+      notes.push('פוטנציאל גם לתערוכה ראשית');
+    }
+
+    const pd = item.photo_data || {};
+    rows.push({
+      order: bucket.order,
+      section: bucket.section,
+      statusLabel: bucket.statusLabel,
+      groupLabel,
+      titleHe: pd.title || '',
+      titleEn: pd.title_en || '',
+      speciesHe: pd.species_he || '',
+      speciesEn: pd.species_en || '',
+      id: pid || '',
+      notes: notes.join(' | ')
+    });
+  }
+
+  // Include all remaining photos from the main gallery (initialPhotos + custom_photos)
+  const gallerySeen = new Set();
+  const allGallery = [...(props.initialPhotos || []), ...(customPhotosList.value || [])];
+  for (const p of allGallery) {
+    const pid = p?.id;
+    if (!pid || gallerySeen.has(pid) || overrides[pid]?.deleted) continue;
+    gallerySeen.add(pid);
+    if (curationIdSet.has(pid)) continue;
+
+    rows.push({
+      order: 6,
+      section: 'גלריה ראשית',
+      statusLabel: 'בגלריה בלבד (לא באוצרות)',
+      groupLabel: '',
+      titleHe: p.title || p.ai?.title || p.filename || '',
+      titleEn: p.title_en || p.ai?.title_en || '',
+      speciesHe: p.species_he || p.ai?.species_hebrew || '',
+      speciesEn: p.species_en || p.ai?.species_en || '',
+      id: pid,
+      notes: ''
+    });
+  }
+
+  rows.sort((a, b) => {
+    if (a.order !== b.order) return a.order - b.order;
+    const gCmp = a.groupLabel.localeCompare(b.groupLabel, 'he');
+    if (gCmp !== 0) return gCmp;
+    return (a.titleHe || a.titleEn || a.id).localeCompare(b.titleHe || b.titleEn || b.id, 'he');
+  });
+
+  const headers = [
+    'מיקום',
+    'סטטוס',
+    'תת-קבוצה',
+    'שם התמונה (עברית)',
+    'שם התמונה (אנגלית)',
+    'מין (עברית)',
+    'מין (אנגלית)',
+    'מזהה / קובץ',
+    'הערות'
+  ];
+
+  const csvLines = [
+    headers.map(csvCell).join(','),
+    ...rows.map(r => [
+      r.section,
+      r.statusLabel,
+      r.groupLabel,
+      r.titleHe,
+      r.titleEn,
+      r.speciesHe,
+      r.speciesEn,
+      r.id,
+      r.notes
+    ].map(csvCell).join(','))
+  ];
+
+  const blob = new Blob(['\uFEFF' + csvLines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  const today = new Date().toISOString().slice(0, 10);
+  link.href = url;
+  link.download = `gallery-exhibition-photos-${today}.csv`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+};
 </script>
 
 <template>
@@ -1439,6 +1582,18 @@ const handleExecuteImport = async () => {
           >
             <span>⚔️</span>
             <span>תת-קבוצה (ראש בראש)</span>
+          </button>
+
+          <!-- Export All Photo Names (Owner only) -->
+          <button
+            v-if="isOwner"
+            type="button"
+            @click="exportPhotoNamesList"
+            class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition shadow-sm flex items-center gap-1.5 cursor-pointer"
+            title="הורד קובץ CSV עם שמות כל התמונות בתערוכה ובגלריה לפי המיקום של כל אחת"
+          >
+            <span>📥</span>
+            <span>הורד רשימת תמונות</span>
           </button>
 
           <!-- Gemini Key Config -->
