@@ -3098,9 +3098,6 @@ const handleExecuteImport = async () => {
             <span v-if="previewPhoto.exif?.iso" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-purple-300 font-mono">
               ISO {{ previewPhoto.exif.iso }}
             </span>
-            <span v-if="previewResolutionText" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-slate-200 font-mono">
-              📐 {{ previewResolutionText }}
-            </span>
           </div>
 
           <!-- Voting & Owner Selection Actions -->
