@@ -1353,6 +1353,7 @@ const exportPhotoNamesList = async () => {
 
   const groupsById = new Map(subGroups.value.map(g => [g.id, g]));
   const customById = new Map((customPhotosList.value || []).map(p => [p.id, p]));
+  const initialById = new Map((props.initialPhotos || []).map(p => [p.id, p]));
   const overrides = photoOverrides.value || {};
   const rows = [];
   const curationIdSet = new Set();
@@ -1400,13 +1401,20 @@ const exportPhotoNamesList = async () => {
 
     const pd = item.photo_data || {};
     const customDoc = customById.get(pid);
+    const initDoc = initialById.get(pid);
     const originalFilename =
       cleanOriginalName(recoveredMap.get(pid)) ||
       cleanOriginalName(pd.original_filename) ||
       cleanOriginalName(customDoc?.original_filename) ||
+      cleanOriginalName(initDoc?.original_filename) ||
       cleanOriginalName(pd.filename) ||
       cleanOriginalName(customDoc?.filename) ||
+      cleanOriginalName(initDoc?.filename) ||
       (isGeneratedPhotoId(pid) ? '' : pid);
+
+    if (!originalFilename && (pd.exif?.date_time_original || customDoc?.exif?.date_time_original)) {
+      notes.push(`צולם: ${pd.exif?.date_time_original || customDoc?.exif?.date_time_original}`);
+    }
 
     rows.push({
       order: bucket.order,
