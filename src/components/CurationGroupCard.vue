@@ -1,5 +1,6 @@
 <script setup>
 import { computed } from 'vue';
+import { getAreaMeta, getOtherAreas, normalizeArea } from '../utils/curationAreas.js';
 
 const props = defineProps({
   group: {
@@ -17,6 +18,14 @@ const props = defineProps({
   column: {
     type: String,
     required: true // 'sure' | 'maybe' | 'pool' | 'rejected'
+  },
+  activeArea: {
+    type: String,
+    default: 'exhibition'
+  },
+  speciesMatches: {
+    type: Array,
+    default: () => []
   },
   isOwner: {
     type: Boolean,
@@ -44,6 +53,10 @@ const emit = defineEmits([
   'toggle-area',
   'toggle-backup'
 ]);
+
+const groupAreaMeta = computed(() => getAreaMeta(props.group?.area));
+const activeAreaMeta = computed(() => getAreaMeta(props.activeArea));
+const otherAreas = computed(() => getOtherAreas(props.group?.area));
 
 const calculateScore = (votes = {}) => {
   let score = 0;
@@ -77,12 +90,12 @@ const handleDrag = (e) => {
       class="flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 text-[10px] text-amber-200 font-semibold"
     >
       <span class="truncate">
-        ⏳ {{ (group.area || 'exhibition') === 'exhibition' ? 'פוטנציאל לקיר (בטוח בתערוכה — רק אם ירד ממנה)' : 'פוטנציאל לתערוכה (בטוח בקיר — רק אם ירד ממנו)' }}
+        ⏳ פוטנציאל ל{{ activeAreaMeta.label }} (בטוח ב{{ groupAreaMeta.label }} — רק אם ירד משם)
       </span>
       <button
         v-if="isOwner"
         type="button"
-        @click.stop="emit('toggle-backup')"
+        @click.stop="emit('toggle-backup', activeArea)"
         class="text-rose-300 hover:text-white shrink-0 cursor-pointer font-bold"
         title="הסר מרשימת הפוטנציאל"
       >
@@ -91,35 +104,37 @@ const handleDrag = (e) => {
     </div>
 
     <!-- Card Header: Title & Group Badge -->
-    <div class="flex items-center justify-between gap-1.5 pb-1 border-b border-purple-500/20">
+    <div class="flex items-center justify-between gap-1.5 pb-1 border-b border-purple-500/20 flex-wrap">
       <div class="flex items-center gap-1.5 min-w-0">
         <span class="text-xs">⚔️</span>
         <h4 class="text-xs font-bold text-purple-200 truncate" :title="group.name">
           {{ group.name }}
         </h4>
       </div>
-      <div class="flex items-center gap-1 shrink-0">
-        <!-- Backup toggle if confirmed in Sure -->
-        <button
-          v-if="column === 'sure' && isOwner"
-          type="button"
-          @click.stop="emit('toggle-backup')"
-          class="px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer border"
-          :class="((group.area || 'exhibition') === 'exhibition' ? group.wall_backup : group.exhibition_backup)
-            ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
-            : 'bg-slate-900 text-slate-400 hover:text-amber-200 border-slate-700'"
-        >
-          {{ (group.area || 'exhibition') === 'exhibition'
-            ? (group.wall_backup ? '✓ פוטנציאל לקיר' : '+ פוטנציאל לקיר')
-            : (group.exhibition_backup ? '✓ פוטנציאל לתערוכה' : '+ פוטנציאל לתערוכה') }}
-        </button>
+      <div class="flex items-center gap-1 shrink-0 flex-wrap">
+        <!-- Backup toggles if confirmed in Sure -->
+        <template v-if="column === 'sure' && isOwner">
+          <button
+            v-for="other in otherAreas"
+            :key="'gbkp-' + other.id"
+            type="button"
+            @click.stop="emit('toggle-backup', other.id)"
+            class="px-1.5 py-0.2 rounded text-[9px] font-bold transition cursor-pointer border"
+            :class="group[other.backupField]
+              ? 'bg-amber-950/90 text-amber-300 border-amber-500/50'
+              : 'bg-slate-900 text-slate-400 hover:text-amber-200 border-slate-700'"
+            :title="`סמן כפוטנציאל ל${other.label} (גיבוי בשקיפות)`"
+          >
+            {{ group[other.backupField] ? `✓ פוטנציאל ל${other.shortLabel}` : `+ ל${other.shortLabel}` }}
+          </button>
+        </template>
         <!-- Area Badge if confirmed in Sure -->
         <span
           v-if="column === 'sure'"
-          class="px-1.5 py-0.2 rounded text-[9px] font-bold"
-          :class="(group.area || 'exhibition') === 'wall' ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/30' : 'bg-indigo-950 text-indigo-300 border border-indigo-500/30'"
+          class="px-1.5 py-0.2 rounded text-[9px] font-bold border"
+          :class="groupAreaMeta.badgeClass"
         >
-          {{ (group.area || 'exhibition') === 'wall' ? '🧱 קיר' : '🖼️ תערוכה' }}
+          {{ groupAreaMeta.emoji }} {{ groupAreaMeta.shortLabel }}
         </span>
         <span
           class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 transition"
@@ -128,6 +143,17 @@ const handleDrag = (e) => {
           {{ winner ? '✓ הוכרע' : `${photos.length} אופציות` }}
         </span>
       </div>
+    </div>
+
+    <!-- Species already in Sure indicator -->
+    <div
+      v-if="speciesMatches.length > 0"
+      class="flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold bg-amber-950/60 text-amber-200 border-amber-500/40"
+      :title="`מין זה כבר נמצא בבטוחות של: ${speciesMatches.map(m => m.label).join(', ')}`"
+    >
+      <span class="truncate">
+        ⚠️ מין זה כבר בבטוחות: {{ speciesMatches.map(m => `${m.emoji} ${m.shortLabel}`).join(' • ') }}
+      </span>
     </div>
 
     <!-- ======================================================== -->
@@ -346,13 +372,19 @@ const handleDrag = (e) => {
     <div v-if="isOwner" class="pt-1 flex items-center justify-between text-[10px] text-slate-400 border-t border-slate-900">
       <!-- Sure Column Actions -->
       <template v-if="column === 'sure'">
-        <button
-          type="button"
-          @click="emit('toggle-area', { groupId: group.id, currentArea: group.area || 'exhibition' })"
-          class="text-indigo-300 hover:underline cursor-pointer"
-        >
-          {{ (group.area || 'exhibition') === 'wall' ? 'לתערוכה 🖼️' : 'לקיר 🧱' }}
-        </button>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <button
+            v-for="other in otherAreas"
+            :key="'gmv-' + other.id"
+            type="button"
+            @click="emit('toggle-area', { groupId: group.id, targetArea: other.id })"
+            class="hover:underline cursor-pointer font-semibold"
+            :class="other.textClass"
+            :title="`העבר אל ${other.label}`"
+          >
+            ל{{ other.shortLabel }} {{ other.emoji }}
+          </button>
+        </div>
         <button
           type="button"
           @click="emit('move-status', { groupId: group.id, newStatus: 'maybe' })"
